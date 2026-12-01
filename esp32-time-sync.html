@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ESP32S3-Clock Time Sync</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+
+    main {
+      width: 100%;
+      max-width: 420px;
+      background: #1e293b;
+      border-radius: 20px;
+      padding: 32px 24px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    }
+
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .subtitle {
+      font-size: 0.95rem;
+      color: #94a3b8;
+      margin-bottom: 28px;
+    }
+
+    #syncBtn {
+      width: 100%;
+      min-height: 72px;
+      padding: 18px 24px;
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: #ffffff;
+      background: #2563eb;
+      border: none;
+      border-radius: 14px;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+
+    #syncBtn:active:not(:disabled) {
+      transform: scale(0.98);
+      background: #1d4ed8;
+    }
+
+    #syncBtn:disabled {
+      background: #475569;
+      cursor: not-allowed;
+    }
+
+    #status {
+      margin-top: 24px;
+      min-height: 3rem;
+      font-size: 1.05rem;
+      line-height: 1.4;
+      color: #e2e8f0;
+      word-break: break-word;
+    }
+
+    #status.ok {
+      color: #4ade80;
+    }
+
+    #status.error {
+      color: #f87171;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>ESP32S3-Clock</h1>
+    <p class="subtitle">Web Bluetooth Time Sync</p>
+    <button id="syncBtn" type="button">Sync Time</button>
+    <p id="status" role="status" aria-live="polite">Ready</p>
+  </main>
+
+  <script>
+    (function () {
+      const syncBtn = document.getElementById("syncBtn");
+      const statusEl = document.getElementById("status");
+
+      function setStatus(message, stateClass) {
+        statusEl.textContent = message;
+        statusEl.className = stateClass || "";
+      }
+
+      function pad2(value) {
+        return String(value).padStart(2, "0");
+      }
+
+      function buildLocalTimePayload() {
+        const now = new Date();
+        const year = String(now.getFullYear()).padStart(4, "0");
+        const month = pad2(now.getMonth() + 1);
+        const day = pad2(now.getDate());
+        const hours = pad2(now.getHours());
+        const minutes = pad2(now.getMinutes());
+        const seconds = pad2(now.getSeconds());
+        return "TIME:" + year + "-" + month + "-" + day + " " + hours + ":" + minutes + ":" + seconds;
+      }
+
+      async function syncTime() {
+        if (!navigator.bluetooth) {
+          setStatus("Web Bluetooth is not supported in this browser.", "error");
+          return;
+        }
+
+        syncBtn.disabled = true;
+        let device = null;
+
+        try {
+          setStatus("Requesting device...");
+          device = await navigator.bluetooth.requestDevice({
+            filters: [{ name: "ESP32S3-Clock" }],
+            optionalServices: [0xFFE0]
+          });
+
+          setStatus("Connecting...");
+          const server = await device.gatt.connect();
+          const service = await server.getPrimaryService(0xFFE0);
+          const characteristic = await service.getCharacteristic(0xFFE1);
+
+          const payload = buildLocalTimePayload();
+          setStatus("Writing time: " + payload);
+
+          const encoded = new TextEncoder().encode(payload);
+          await characteristic.writeValueWithResponse(encoded);
+
+          setStatus("Synced", "ok");
+        } catch (err) {
+          if (err && err.name === "NotFoundError") {
+            setStatus("Cancelled");
+          } else {
+            const msg = err && err.message ? err.message : String(err);
+            setStatus(msg, "error");
+          }
+        } finally {
+          if (device && device.gatt && device.gatt.connected) {
+            device.gatt.disconnect();
+          }
+          syncBtn.disabled = false;
+        }
+      }
+
+      syncBtn.addEventListener("click", syncTime);
+    })();
+  </script>
+</body>
+</html>
