@@ -427,23 +427,21 @@
         backdrop.classList.toggle("open", open);
       }
 
-      /* Swipe up from bottom edge to open; swipe down or tap backdrop to close */
-      let dragStartY = null;
-      let dragStartFromBottom = false;
+      /* Swipe up anywhere on the face to open; swipe down on the sheet or tap backdrop to close */
+      let gestureStartY = null;
+      let gestureStartX = null;
 
       stage.addEventListener("pointerdown", function (e) {
-        dragStartY = e.clientY;
-        dragStartFromBottom = (window.innerHeight - e.clientY) <= 120;
+        gestureStartY = e.clientY;
+        gestureStartX = e.clientX;
       });
 
-      window.addEventListener("pointerup", function (e) {
-        if (dragStartY === null) return;
-        const dy = e.clientY - dragStartY;
-        if (!sheet.classList.contains("open") && dragStartFromBottom && dy < -30) {
-          setSheetOpen(true);
-        }
-        dragStartY = null;
-        dragStartFromBottom = false;
+      stage.addEventListener("pointerup", function (e) {
+        if (gestureStartY === null) return;
+        const dy = e.clientY - gestureStartY;
+        const dx = Math.abs(e.clientX - gestureStartX);
+        if (dy < -40 && dx < 80) setSheetOpen(true);
+        gestureStartY = null;
       });
 
       let sheetDragY = null;
@@ -465,6 +463,7 @@
         btn.type = "button";
         btn.className = "face-btn";
         btn.dataset.face = f.id;
+        btn.title = f.label;
         btn.style.setProperty("--btn-accent", f.accent);
         btn.textContent = f.emoji + " " + f.label;
         btn.addEventListener("click", async function () {
@@ -760,7 +759,7 @@
       }
 
       async function ensureConnected() {
-        if (isConnected && writeChar && ackChar) return;
+        if (isConnected && writeChar) return;
         if (!navigator.bluetooth) {
           throw new Error("Web Bluetooth requires Chrome over HTTPS");
         }
@@ -782,16 +781,29 @@
         const server = await bleDevice.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         writeChar = await service.getCharacteristic(WRITE_UUID);
-        ackChar = await service.getCharacteristic(ACK_UUID);
-        await ackChar.startNotifications();
-        ackChar.removeEventListener("characteristicvaluechanged", onAckNotify);
-        ackChar.addEventListener("characteristicvaluechanged", onAckNotify);
+
+        try {
+          ackChar = await service.getCharacteristic(ACK_UUID);
+          await ackChar.startNotifications();
+          ackChar.removeEventListener("characteristicvaluechanged", onAckNotify);
+          ackChar.addEventListener("characteristicvaluechanged", onAckNotify);
+        } catch (e) {
+          ackChar = null;
+          setLog("Connected, but no reply channel (update firmware)");
+        }
+
         isConnected = true;
         updateBleUi();
-        setLog("Connected to ESP32S3-Clock");
+        if (ackChar) setLog("Connected to ESP32S3-Clock");
       }
 
       function sendAndWaitAck(cmd, timeoutMs) {
+        if (!ackChar) {
+          /* No reply channel on this firmware: send and do not wait */
+          setLog("Sent: " + cmd);
+          return writeChar.writeValueWithResponse(new TextEncoder().encode(cmd))
+            .then(function () { return "OK (no ack)"; });
+        }
         return new Promise(function (resolve, reject) {
           const timer = setTimeout(function () {
             if (pendingAck) {
