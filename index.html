@@ -1,486 +1,469 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DeskBuddy Studio</title>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
+    :root {
+      --bg: #0b1120;
+      --card: rgba(30, 41, 59, 0.85);
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
     }
-
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
     body {
+      margin: 0;
+      padding: 16px;
       min-height: 100vh;
+      color: var(--text);
+      background: radial-gradient(circle at top left, #1e1b4b, #0b1120 55%, #020617);
       display: flex;
-      align-items: center;
       justify-content: center;
-      padding: 18px;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #0f172a;
-      color: #f8fafc;
     }
-
-    main {
-      width: 100%;
-      max-width: 480px;
-      background: #1e293b;
-      border-radius: 20px;
-      padding: 24px 20px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    .container { width: 100%; max-width: 540px; display: flex; flex-direction: column; gap: 16px; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      background: var(--card); padding: 14px 18px; border-radius: 16px;
+      border: 1px solid var(--border); backdrop-filter: blur(8px);
     }
-
     h1 {
-      font-size: 1.5rem;
-      font-weight: 700;
-      text-align: center;
-      margin-bottom: 4px;
+      font-size: 1.2rem; margin: 0;
+      background: linear-gradient(90deg, #38bdf8, #a78bfa, #f472b6);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
     }
-
-    .subtitle {
-      font-size: 0.92rem;
-      color: #94a3b8;
-      text-align: center;
-      margin-bottom: 14px;
+    .status { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .status.connected { color: #4ade80; font-weight: 600; }
+    button {
+      border: none; border-radius: 12px; font-weight: 700; cursor: pointer;
+      transition: transform 0.12s, box-shadow 0.15s, border-color 0.15s;
     }
-
-    #browserSupport {
-      text-align: center;
-      font-size: 0.9rem;
-      font-weight: 600;
-      padding: 9px 12px;
-      border-radius: 10px;
-      margin-bottom: 16px;
-      background: #0f172a;
-      color: #cbd5e1;
+    button:active { transform: scale(0.97); }
+    .btn-primary {
+      background: linear-gradient(135deg, #38bdf8, #6366f1);
+      color: #fff; padding: 10px 16px;
     }
-
-    #browserSupport.ok {
-      color: #4ade80;
+    .btn-secondary {
+      background: #1e293b; color: var(--text); border: 1px solid var(--border); padding: 12px;
     }
-
-    #browserSupport.error {
-      color: #f87171;
-    }
-
     .card {
-      background: #0f172a;
-      border: 1px solid #334155;
-      border-radius: 14px;
-      padding: 14px;
-      margin-bottom: 14px;
+      background: var(--card); padding: 16px; border-radius: 16px;
+      border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px;
     }
-
-    .card-title {
-      font-size: 0.85rem;
-      font-weight: 700;
-      color: #94a3b8;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 10px;
+    .card h2 {
+      font-size: 0.85rem; margin: 0; color: var(--accent);
+      text-transform: uppercase; letter-spacing: 0.06em;
     }
-
-    .row {
+    .oled-frame {
+      background: #05070d; border: 3px solid #334155; border-radius: 12px;
+      padding: 12px; display: flex; justify-content: center;
+      box-shadow: 0 0 24px rgba(56, 189, 248, 0.2);
+      overflow: hidden;
+    }
+    /* 128x64 scaled 3x with smoothing off */
+    canvas {
+      width: 384px;
+      height: 192px;
+      max-width: 100%;
+      aspect-ratio: 2 / 1;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+    /* 4-column grid on desktop and phones, buttons >= 44px tall */
+    .face-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .face-btn {
+      min-height: 58px;
+      padding: 8px 4px;
+      background: linear-gradient(145deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.95));
+      color: var(--text);
+      border: 2px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      margin-bottom: 10px;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
     }
-
-    .row:last-child {
-      margin-bottom: 0;
+    .face-btn .emoji { font-size: 1.35rem; line-height: 1.1; }
+    .face-btn .label { font-size: 0.72rem; font-weight: 600; color: #cbd5e1; }
+    .face-btn.active {
+      border-color: var(--btn-accent, #38bdf8);
+      box-shadow: 0 0 14px var(--btn-accent, #38bdf8);
+      background: linear-gradient(145deg, rgba(56, 189, 248, 0.16), rgba(15, 23, 42, 0.95));
     }
-
-    label {
-      font-size: 0.9rem;
-      font-weight: 600;
-      color: #cbd5e1;
+    .face-btn.active .label { color: #fff; }
+    .gesture-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 8px 0; border-bottom: 1px solid #283548;
     }
-
+    .gesture-row:last-child { border-bottom: none; }
+    .gesture-label { font-size: 0.9rem; font-weight: 600; }
+    .gesture-sub { font-size: 0.75rem; color: var(--muted); }
     select {
-      width: 100%;
-      padding: 10px 12px;
-      font-size: 0.95rem;
-      border-radius: 10px;
-      border: 1px solid #334155;
-      background: #1e293b;
-      color: #f8fafc;
+      background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      padding: 8px 10px; border-radius: 8px; font-size: 0.85rem; width: 56%;
     }
-
-    .btn-row {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-
-    button {
-      width: 100%;
-      min-height: 50px;
-      padding: 12px 16px;
-      font-size: 1rem;
-      font-weight: 700;
-      color: #ffffff;
-      background: #2563eb;
-      border: none;
-      border-radius: 12px;
-      cursor: pointer;
-      touch-action: manipulation;
-      transition: background 0.15s ease, transform 0.1s ease;
-    }
-
-    button.secondary {
-      background: #334155;
-    }
-
-    button.save {
-      background: #059669;
-      margin-bottom: 14px;
-    }
-
-    button:active:not(:disabled) {
-      transform: scale(0.98);
-    }
-
-    button:disabled {
-      background: #475569;
-      cursor: not-allowed;
-    }
-
-    #status {
-      margin-bottom: 14px;
-      min-height: 1.5rem;
-      font-size: 0.98rem;
-      line-height: 1.4;
-      text-align: center;
-      color: #e2e8f0;
-      word-break: break-word;
-    }
-
-    #status.ok {
-      color: #4ade80;
-    }
-
-    #status.error {
-      color: #f87171;
-    }
-
-    .debug-label {
-      margin-bottom: 6px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      color: #94a3b8;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-
-    #debugLog {
-      width: 100%;
-      height: 190px;
-      overflow-y: auto;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: #0b1120;
-      border: 1px solid #334155;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.78rem;
-      line-height: 1.45;
-      color: #cbd5e1;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
+    .actions { display: flex; gap: 10px; }
+    .actions button { flex: 1; padding: 12px; font-size: 0.92rem; }
+    #log { font-size: 0.78rem; color: var(--muted); text-align: center; min-height: 18px; }
   </style>
 </head>
-
 <body>
-  <main>
-    <h1>DeskBuddy Studio</h1>
-    <p class="subtitle">ESP32S3-Clock • Web Bluetooth</p>
-    <p id="browserSupport">Checking browser support...</p>
+  <div class="container">
+    <header>
+      <div>
+        <h1>DeskBuddy Studio</h1>
+        <div id="connStatus" class="status">Disconnected (ESP32S3-Clock)</div>
+      </div>
+      <button id="connectBtn" class="btn-primary" onclick="connectBLE()">Connect BLE</button>
+    </header>
 
-    <div class="btn-row">
-      <button id="connectBtn" class="secondary" type="button">Connect</button>
-      <button id="syncBtn" type="button">Sync Phone Time</button>
+    <div class="card">
+      <h2>1.3" SH1106 Face & Expression</h2>
+      <div class="oled-frame">
+        <canvas id="oledCanvas" width="128" height="64"></canvas>
+      </div>
+      <div class="face-grid" id="faceGrid">
+        <button class="face-btn active" data-face="HAPPY" style="--btn-accent:#facc15" title="Smiling Face with Smiling Eyes - Happy" onclick="selectFace('HAPPY')">
+          <span class="emoji">😊</span><span class="label">Happy</span>
+        </button>
+        <button class="face-btn" data-face="CUTE" style="--btn-accent:#f472b6" title="Smiling Face with Hearts - Cute" onclick="selectFace('CUTE')">
+          <span class="emoji">🥰</span><span class="label">Cute</span>
+        </button>
+        <button class="face-btn" data-face="WINK" style="--btn-accent:#fb923c" title="Winking Face - Wink" onclick="selectFace('WINK')">
+          <span class="emoji">😉</span><span class="label">Wink</span>
+        </button>
+        <button class="face-btn" data-face="LOVE" style="--btn-accent:#fb7185" title="Smiling Face with Heart-Eyes - Love" onclick="selectFace('LOVE')">
+          <span class="emoji">😍</span><span class="label">Love</span>
+        </button>
+        <button class="face-btn" data-face="COOL" style="--btn-accent:#38bdf8" title="Smiling Face with Sunglasses - Cool" onclick="selectFace('COOL')">
+          <span class="emoji">😎</span><span class="label">Cool</span>
+        </button>
+        <button class="face-btn" data-face="SLEEPY" style="--btn-accent:#a78bfa" title="Sleeping Face - Sleepy" onclick="selectFace('SLEEPY')">
+          <span class="emoji">😴</span><span class="label">Sleepy</span>
+        </button>
+        <button class="face-btn" data-face="ANGRY" style="--btn-accent:#ef4444" title="Angry Face - Focused" onclick="selectFace('ANGRY')">
+          <span class="emoji">😠</span><span class="label">Focused</span>
+        </button>
+        <button class="face-btn" data-face="CLOCK" style="--btn-accent:#34d399" title="Three O'Clock - Clock" onclick="selectFace('CLOCK')">
+          <span class="emoji">🕒</span><span class="label">Clock</span>
+        </button>
+      </div>
     </div>
 
     <div class="card">
-      <div class="card-title">Face</div>
-      <div class="row">
-        <label for="faceSelect">Active Face</label>
-        <select id="faceSelect">
-          <option value="HAPPY" selected>HAPPY</option>
-          <option value="CUTE">CUTE</option>
-          <option value="WINK">WINK</option>
-          <option value="LOVE">LOVE</option>
-          <option value="COOL">COOL</option>
-          <option value="SLEEPY">SLEEPY</option>
-          <option value="ANGRY">ANGRY</option>
-          <option value="CLOCK">CLOCK</option>
-        </select>
+      <h2>Touch Sensor Actions (GPIO 1)</h2>
+      <div class="gesture-row">
+        <div><div class="gesture-label">Single Tap</div><div class="gesture-sub">Quick 1x touch</div></div>
+        <select id="touch1" onchange="sendTouch('1', this.value)"></select>
+      </div>
+      <div class="gesture-row">
+        <div><div class="gesture-label">Double Tap</div><div class="gesture-sub">Quick 2x touch</div></div>
+        <select id="touch2" onchange="sendTouch('2', this.value)"></select>
+      </div>
+      <div class="gesture-row">
+        <div><div class="gesture-label">Triple Tap</div><div class="gesture-sub">Quick 3x touch</div></div>
+        <select id="touch3" onchange="sendTouch('3', this.value)"></select>
+      </div>
+      <div class="gesture-row">
+        <div><div class="gesture-label">Long Press (2s)</div><div class="gesture-sub">Touch & hold</div></div>
+        <select id="touchL" onchange="sendTouch('L', this.value)"></select>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-title">Touch Actions</div>
-      <div class="row">
-        <label for="touch1">Single Tap</label>
-        <select id="touch1"></select>
-      </div>
-      <div class="row">
-        <label for="touch2">Double Tap</label>
-        <select id="touch2"></select>
-      </div>
-      <div class="row">
-        <label for="touch3">Triple Tap</label>
-        <select id="touch3"></select>
-      </div>
-      <div class="row">
-        <label for="touchL">Long Press (1 s)</label>
-        <select id="touchL"></select>
-      </div>
+    <div class="actions">
+      <button class="btn-secondary" onclick="syncTimeNow()">Sync Phone Time</button>
+      <button class="btn-primary" onclick="saveToNVS()">Save to DeskBuddy</button>
     </div>
-
-    <button id="saveBtn" class="save" type="button">Save to DeskBuddy</button>
-
-    <p id="status" role="status" aria-live="polite">Ready</p>
-    <p class="debug-label">BLE Log</p>
-    <pre id="debugLog"></pre>
-  </main>
+    <div id="log">Ready. Open in Chrome or Edge on Android / Windows.</div>
+  </div>
 
   <script>
-    (function () {
-      const SERVICE_UUID = 0xFFE0;
-      const WRITE_UUID = 0xFFE1;
-      const ACK_UUID = 0xFFE2;
+    /* Exact mirror of oled_ssd1306.h coordinate table */
+    const C = {
+      EYE_L_X: 40, EYE_R_X: 88, EYE_Y: 27, EYE_RX: 11, EYE_RY: 13,
+      EYE_HL_DX: -5, EYE_HL_DY: -6, EYE_HL_SIZE: 2,
+      BROW_Y: 11, BROW_THICK: 3, BROW_L_X0: 26, BROW_L_X1: 52, BROW_R_X0: 76, BROW_R_X1: 102,
+      MOUTH_X0: 48, MOUTH_X1: 80, MOUTH_CX: 64, MOUTH_Y: 49,
+      MOUTH_SMILE_CY: 57, MOUTH_FROWN_CY: 43, MOUTH_OPEN_RX: 7, MOUTH_OPEN_RY: 5,
+      CHEEK_L_X: 22, CHEEK_R_X: 92, CHEEK_Y: 41, CHEEK_W: 14, CHEEK_H: 6,
+      SHADES_Y: 18, SHADES_H: 16, SHADES_L_X: 22, SHADES_R_X: 70, SHADES_W: 36, SHADES_BRIDGE_Y: 22,
+      HEART_R: 5, SPARKLE_L_X: 14, SPARKLE_R_X: 114, SPARKLE_Y: 18,
+      ZZ_X: 106, ZZ_Y: 18,
+      BLINK_PERIOD_MS: 2600, BLINK_DUR_MS: 150, BREATH_PERIOD_MS: 2000, HAPPY_OPEN_MS: 300
+    };
 
-      const TOUCH_ACTIONS = [
-        { value: "BT_TOGGLE", label: "Bluetooth: On / Off" },
-        { value: "WAKE", label: "Wake / Listening" },
-        { value: "PLAY_PAUSE", label: "Music: Play / Pause" },
-        { value: "NEXT_SONG", label: "Music: Next Song" },
-        { value: "PREV_SONG", label: "Music: Previous Song" },
-        { value: "CYCLE_FACE", label: "Cycle Face" },
-        { value: "POMODORO", label: "Pomodoro Timer" },
-        { value: "MIC_MUTE", label: "Microphone Mute" },
-        { value: "FIND_PHONE", label: "Find my phone" },
-        { value: "NONE", label: "None" }
-      ];
+    const SERVICE_UUID = 0xFFE0;
+    const CHAR_TX_UUID = 0xFFE1;
+    const CHAR_RX_UUID = 0xFFE2;
+    let bleChar = null;
+    let currentFace = 'HAPPY';
+    let faceChangedAt = performance.now();
 
-      const connectBtn = document.getElementById("connectBtn");
-      const syncBtn = document.getElementById("syncBtn");
-      const saveBtn = document.getElementById("saveBtn");
-      const faceSelect = document.getElementById("faceSelect");
-      const touch1 = document.getElementById("touch1");
-      const touch2 = document.getElementById("touch2");
-      const touch3 = document.getElementById("touch3");
-      const touchL = document.getElementById("touchL");
-      const statusEl = document.getElementById("status");
-      const supportEl = document.getElementById("browserSupport");
-      const debugEl = document.getElementById("debugLog");
+    const TOUCH_OPTIONS = [
+      { id: 'WAKE',         label: 'Wake Assistant / Stop Alarm' },
+      { id: 'PLAY_PAUSE',   label: 'Music: Play / Pause' },
+      { id: 'NEXT_SONG',    label: 'Music: Next Song' },
+      { id: 'PREV_SONG',    label: 'Music: Previous Song' },
+      { id: 'TOGGLE_LIGHT', label: 'Relay 1: Toggle Light' },
+      { id: 'TOGGLE_FAN',   label: 'Relay 2: Toggle Fan' },
+      { id: 'CYCLE_FACE',   label: 'Change OLED Face' },
+      { id: 'POMODORO',     label: 'Start / Stop Study Timer' },
+      { id: 'MIC_MUTE',     label: 'Toggle Mic Mute' },
+      { id: 'NONE',         label: 'Disabled' }
+    ];
+    const DEFAULTS = { touch1: 'WAKE', touch2: 'PLAY_PAUSE', touch3: 'NEXT_SONG', touchL: 'MIC_MUTE' };
 
-      let bleDevice = null;
-      let writeChar = null;
-      let ackChar = null;
-      let pendingAck = null;
+    ['touch1', 'touch2', 'touch3', 'touchL'].forEach(id => {
+      const sel = document.getElementById(id);
+      TOUCH_OPTIONS.forEach(opt => {
+        const el = document.createElement('option');
+        el.value = opt.id;
+        el.textContent = opt.label;
+        if (opt.id === DEFAULTS[id]) el.selected = true;
+        sel.appendChild(el);
+      });
+    });
 
-      function populateTouchDropdown(el, defaultValue) {
-        TOUCH_ACTIONS.forEach(function (act) {
-          const opt = document.createElement("option");
-          opt.value = act.value;
-          opt.textContent = act.label;
-          if (act.value === defaultValue) opt.selected = true;
-          el.appendChild(opt);
+    function setLog(msg) { document.getElementById('log').textContent = msg; }
+
+    async function sendCmd(cmd) {
+      setLog('TX -> ' + cmd);
+      if (!bleChar) return;
+      const data = new TextEncoder().encode(cmd);
+      try {
+        if (bleChar.writeValueWithResponse) await bleChar.writeValueWithResponse(data);
+        else await bleChar.writeValueWithoutResponse(data);
+      } catch (e) {
+        setLog('BLE Write Error: ' + e.message);
+      }
+    }
+
+    async function connectBLE() {
+      try {
+        setLog('Scanning for ESP32S3-Clock...');
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ name: 'ESP32S3-Clock' }, { services: [SERVICE_UUID] }],
+          optionalServices: [SERVICE_UUID]
         });
-      }
-
-      populateTouchDropdown(touch1, "BT_TOGGLE");
-      populateTouchDropdown(touch2, "PLAY_PAUSE");
-      populateTouchDropdown(touch3, "NEXT_SONG");
-      populateTouchDropdown(touchL, "MIC_MUTE");
-
-      function pad2(v) {
-        return String(v).padStart(2, "0");
-      }
-
-      function logTimestamp() {
-        const d = new Date();
-        return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
-      }
-
-      function addLog(message) {
-        const line = "[" + logTimestamp() + "] " + message;
-        debugEl.textContent += (debugEl.textContent ? "\n" : "") + line;
-        debugEl.scrollTop = debugEl.scrollHeight;
-      }
-
-      function setStatus(message, stateClass) {
-        statusEl.textContent = message;
-        statusEl.className = stateClass || "";
-      }
-
-      function setBusy(busy) {
-        connectBtn.disabled = busy;
-        syncBtn.disabled = busy;
-        saveBtn.disabled = busy;
-      }
-
-      function buildLocalTimePayload() {
-        const now = new Date();
-        const year = String(now.getFullYear()).padStart(4, "0");
-        return "TIME:" + year + "-" + pad2(now.getMonth() + 1) + "-" + pad2(now.getDate()) +
-          " " + pad2(now.getHours()) + ":" + pad2(now.getMinutes()) + ":" + pad2(now.getSeconds());
-      }
-
-      function onAckNotify(event) {
-        const text = new TextDecoder().decode(event.target.value).trim();
-        addLog("<- " + text);
-        if (pendingAck) {
-          const resolver = pendingAck;
-          pendingAck = null;
-          resolver(text);
-        }
-      }
-
-      async function ensureConnected() {
-        if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected && writeChar && ackChar) {
-          return;
-        }
-
-        if (!bleDevice) {
-          setStatus("Requesting ESP32S3-Clock...");
-          addLog("requestDevice (name='ESP32S3-Clock', optionalServices=[0xFFE0])");
-          bleDevice = await navigator.bluetooth.requestDevice({
-            filters: [{ name: "ESP32S3-Clock" }],
-            optionalServices: [SERVICE_UUID]
-          });
-          bleDevice.addEventListener("gattserverdisconnected", function () {
-            addLog("Disconnected from DeskBuddy");
-            writeChar = null;
-            ackChar = null;
-            connectBtn.textContent = "Connect";
-          });
-        }
-
-        setStatus("Connecting...");
-        const server = await bleDevice.gatt.connect();
+        device.addEventListener('gattserverdisconnected', () => {
+          bleChar = null;
+          document.getElementById('connStatus').textContent = 'Disconnected (ESP32S3-Clock)';
+          document.getElementById('connStatus').classList.remove('connected');
+          document.getElementById('connectBtn').textContent = 'Connect BLE';
+        });
+        const server = await device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
-        writeChar = await service.getCharacteristic(WRITE_UUID);
-        ackChar = await service.getCharacteristic(ACK_UUID);
-        await ackChar.startNotifications();
-        ackChar.removeEventListener("characteristicvaluechanged", onAckNotify);
-        ackChar.addEventListener("characteristicvaluechanged", onAckNotify);
-
-        connectBtn.textContent = "Disconnect";
-        addLog("Connected & subscribed to 0xFFE2");
-        setStatus("Connected", "ok");
-      }
-
-      function sendAndWaitAck(cmd, timeoutMs) {
-        return new Promise(function (resolve, reject) {
-          const timer = setTimeout(function () {
-            if (pendingAck) {
-              pendingAck = null;
-              reject(new Error("Timed out waiting for ACK: " + cmd));
-            }
-          }, timeoutMs || 4000);
-
-          pendingAck = function (line) {
-            clearTimeout(timer);
-            if (line.startsWith("OK")) {
-              resolve(line);
-            } else {
-              reject(new Error(line));
-            }
-          };
-
-          addLog("-> " + cmd);
-          const encoded = new TextEncoder().encode(cmd);
-          writeChar.writeValueWithResponse(encoded).catch(function (err) {
-            clearTimeout(timer);
-            pendingAck = null;
-            reject(err);
+        bleChar = await service.getCharacteristic(CHAR_TX_UUID);
+        try {
+          const rxChar = await service.getCharacteristic(CHAR_RX_UUID);
+          await rxChar.startNotifications();
+          rxChar.addEventListener('characteristicvaluechanged', ev => {
+            setLog('RX <- ' + new TextDecoder().decode(ev.target.value));
           });
-        });
+        } catch (_) {}
+        document.getElementById('connStatus').textContent = 'Connected: ' + (device.name || 'ESP32S3-Clock');
+        document.getElementById('connStatus').classList.add('connected');
+        document.getElementById('connectBtn').textContent = 'Connected';
+        setLog('Connected to ESP32S3-Clock.');
+      } catch (e) {
+        setLog('Connection failed: ' + e.message);
+      }
+    }
+
+    function selectFace(face) {
+      currentFace = face;
+      faceChangedAt = performance.now();
+      document.querySelectorAll('.face-btn').forEach(b => b.classList.toggle('active', b.dataset.face === face));
+      sendCmd('FACE:' + face);
+    }
+
+    function sendTouch(g, a) { sendCmd(`TOUCH:${g}:${a}`); }
+
+    async function syncTimeNow() {
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      await sendCmd(`TIME:${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`);
+    }
+
+    async function saveToNVS() {
+      await sendCmd('FACE:' + currentFace);
+      await sendCmd('TOUCH:1:' + document.getElementById('touch1').value);
+      await sendCmd('TOUCH:2:' + document.getElementById('touch2').value);
+      await sendCmd('TOUCH:3:' + document.getElementById('touch3').value);
+      await sendCmd('TOUCH:L:' + document.getElementById('touchL').value);
+      await sendCmd('SAVE_CFG');
+      setLog('Saved face & touch settings to NVS.');
+    }
+
+    /* 1-bit monochrome OLED preview renderer */
+    const canvas = document.getElementById('oledCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    const BG = '#05070d';
+    const FG = '#e2f1ff';
+
+    function drawEye(cx, cy, rx, ry, blinking) {
+      ctx.fillStyle = FG;
+      if (blinking) {
+        ctx.fillRect(cx - rx, cy - 1, rx * 2, 2);
+        return;
+      }
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = BG;
+      ctx.fillRect(cx + C.EYE_HL_DX, cy + C.EYE_HL_DY, C.EYE_HL_SIZE, C.EYE_HL_SIZE);
+    }
+
+    function drawBrow(x0, y0, x1, y1) {
+      ctx.strokeStyle = FG;
+      ctx.lineWidth = C.BROW_THICK;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+
+    function drawQuad(x0, y0, cx, cy, x1, y1) {
+      ctx.strokeStyle = FG;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(cx, cy, x1, y1);
+      ctx.stroke();
+    }
+
+    function drawCheek(x, y, w, h) {
+      ctx.fillStyle = FG;
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+          if ((x + i + y + j) % 2 === 0) ctx.fillRect(x + i, y + j, 1, 1);
+        }
+      }
+    }
+
+    function drawHeart(cx, cy, r) {
+      ctx.fillStyle = FG;
+      ctx.beginPath();
+      ctx.arc(cx - r / 2, cy - r / 3, r / 2 + 1, 0, Math.PI * 2);
+      ctx.arc(cx + r / 2, cy - r / 3, r / 2 + 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx - r - 1, cy);
+      ctx.lineTo(cx + r + 1, cy);
+      ctx.lineTo(cx, cy + r + 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawSparkle(cx, cy) {
+      ctx.fillStyle = FG;
+      ctx.fillRect(cx - 1, cy, 3, 1);
+      ctx.fillRect(cx, cy - 1, 1, 3);
+    }
+
+    function render(now) {
+      ctx.fillStyle = BG;
+      ctx.fillRect(0, 0, 128, 64);
+
+      if (currentFace === 'CLOCK') {
+        const d = new Date();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        ctx.fillStyle = FG;
+        ctx.font = 'bold 24px monospace';
+        ctx.fillText(`${hh}:${mm}`, 26, 36);
+        ctx.font = '10px monospace';
+        ctx.fillText(d.toDateString().slice(0, 10), 34, 54);
+        requestAnimationFrame(render);
+        return;
       }
 
-      async function handleConnectClick() {
-        if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
-          bleDevice.gatt.disconnect();
-          setStatus("Disconnected");
-          return;
+      const breathDy = (Math.floor(now / (C.BREATH_PERIOD_MS / 2)) % 2) ? 1 : 0;
+      const blinking = (now % C.BLINK_PERIOD_MS) < C.BLINK_DUR_MS;
+      const driftDy  = (Math.floor(now / 600) % 3) - 1;
+      const ey = C.EYE_Y + breathDy;
+      const by = C.BROW_Y + breathDy;
+      const my = C.MOUTH_Y + breathDy;
+
+      if (currentFace === 'HAPPY') {
+        drawEye(C.EYE_L_X, ey, C.EYE_RX, C.EYE_RY, blinking);
+        drawEye(C.EYE_R_X, ey, C.EYE_RX, C.EYE_RY, blinking);
+        drawBrow(C.BROW_L_X0, by + 2, C.BROW_L_X1, by);
+        drawBrow(C.BROW_R_X0, by, C.BROW_R_X1, by + 2);
+        const open = ((now - faceChangedAt) < C.HAPPY_OPEN_MS) || ((now % 2400) < C.HAPPY_OPEN_MS);
+        if (open) {
+          ctx.fillStyle = FG;
+          ctx.beginPath();
+          ctx.ellipse(C.MOUTH_CX, my + 1, C.MOUTH_OPEN_RX, C.MOUTH_OPEN_RY, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          drawQuad(C.MOUTH_X0, my, C.MOUTH_CX, C.MOUTH_SMILE_CY + breathDy, C.MOUTH_X1, my);
         }
-        setBusy(true);
-        try {
-          await ensureConnected();
-        } catch (err) {
-          addLog("Error: " + err.message);
-          setStatus(err.name === "NotFoundError" ? "Cancelled" : err.message, "error");
-        } finally {
-          setBusy(false);
-        }
+      } else if (currentFace === 'CUTE') {
+        drawEye(C.EYE_L_X, ey, C.EYE_RX, C.EYE_RY, blinking);
+        drawEye(C.EYE_R_X, ey, C.EYE_RX, C.EYE_RY, blinking);
+        drawCheek(C.CHEEK_L_X, C.CHEEK_Y + breathDy, C.CHEEK_W, C.CHEEK_H);
+        drawCheek(C.CHEEK_R_X, C.CHEEK_Y + breathDy, C.CHEEK_W, C.CHEEK_H);
+        drawQuad(C.MOUTH_X0 + 4, my, C.MOUTH_CX, C.MOUTH_SMILE_CY - 2 + breathDy, C.MOUTH_X1 - 4, my);
+        drawSparkle(C.SPARKLE_L_X, C.SPARKLE_Y + driftDy);
+        drawSparkle(C.SPARKLE_R_X, C.SPARKLE_Y - driftDy);
+      } else if (currentFace === 'WINK') {
+        drawEye(C.EYE_L_X, ey, C.EYE_RX, C.EYE_RY, blinking);
+        drawQuad(C.EYE_R_X - C.EYE_RX, ey + 2, C.EYE_R_X, ey - 6, C.EYE_R_X + C.EYE_RX, ey + 2);
+        drawBrow(C.BROW_L_X0, by + 1, C.BROW_L_X1, by);
+        drawBrow(C.BROW_R_X0, by - 1, C.BROW_R_X1, by + 2);
+        drawQuad(C.MOUTH_X0 + 2, my, C.MOUTH_CX + 3, C.MOUTH_SMILE_CY + breathDy, C.MOUTH_X1, my - 2);
+      } else if (currentFace === 'LOVE') {
+        drawHeart(C.EYE_L_X, ey + driftDy, C.HEART_R + 3);
+        drawHeart(C.EYE_R_X, ey + driftDy, C.HEART_R + 3);
+        drawCheek(C.CHEEK_L_X, C.CHEEK_Y + breathDy, C.CHEEK_W, C.CHEEK_H);
+        drawCheek(C.CHEEK_R_X, C.CHEEK_Y + breathDy, C.CHEEK_W, C.CHEEK_H);
+        drawQuad(C.MOUTH_X0, my, C.MOUTH_CX, C.MOUTH_SMILE_CY + breathDy, C.MOUTH_X1, my);
+        drawSparkle(C.SPARKLE_L_X, C.SPARKLE_Y - driftDy);
+        drawSparkle(C.SPARKLE_R_X, C.SPARKLE_Y + driftDy);
+      } else if (currentFace === 'COOL') {
+        ctx.fillStyle = FG;
+        ctx.fillRect(C.SHADES_L_X, C.SHADES_Y + breathDy, C.SHADES_W, C.SHADES_H);
+        ctx.fillRect(C.SHADES_R_X, C.SHADES_Y + breathDy, C.SHADES_W, C.SHADES_H);
+        ctx.fillRect(C.SHADES_L_X + C.SHADES_W, C.SHADES_BRIDGE_Y + breathDy, C.SHADES_R_X - (C.SHADES_L_X + C.SHADES_W), 3);
+        ctx.strokeStyle = BG; ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(C.SHADES_L_X + 5, C.SHADES_Y + 3 + breathDy); ctx.lineTo(C.SHADES_L_X + 15, C.SHADES_Y + 13 + breathDy);
+        ctx.moveTo(C.SHADES_R_X + 5, C.SHADES_Y + 3 + breathDy); ctx.lineTo(C.SHADES_R_X + 15, C.SHADES_Y + 13 + breathDy);
+        ctx.stroke();
+        drawQuad(C.MOUTH_X0 + 4, my + 1, C.MOUTH_CX + 6, my + 3, C.MOUTH_X1, my - 3);
+      } else if (currentFace === 'SLEEPY') {
+        drawEye(C.EYE_L_X, ey, C.EYE_RX, C.EYE_RY, false);
+        drawEye(C.EYE_R_X, ey, C.EYE_RX, C.EYE_RY, false);
+        ctx.fillStyle = BG;
+        ctx.fillRect(C.EYE_L_X - C.EYE_RX - 1, ey - C.EYE_RY - 1, C.EYE_RX * 2 + 2, C.EYE_RY + 2);
+        ctx.fillRect(C.EYE_R_X - C.EYE_RX - 1, ey - C.EYE_RY - 1, C.EYE_RX * 2 + 2, C.EYE_RY + 2);
+        ctx.fillStyle = FG;
+        ctx.fillRect(C.EYE_L_X - C.EYE_RX, ey - 1, C.EYE_RX * 2, 2);
+        ctx.fillRect(C.EYE_R_X - C.EYE_RX, ey - 1, C.EYE_RX * 2, 2);
+        ctx.beginPath(); ctx.ellipse(C.MOUTH_CX, my + 1, 4, 3, 0, 0, Math.PI * 2); ctx.fill();
+        const zzFrame = Math.floor(now / 500) % 3;
+        ctx.font = '10px monospace';
+        ctx.fillText('zZ', C.ZZ_X, C.ZZ_Y - zzFrame * 3);
+      } else if (currentFace === 'ANGRY') {
+        drawEye(C.EYE_L_X, ey + 1, C.EYE_RX, C.EYE_RY - 3, blinking);
+        drawEye(C.EYE_R_X, ey + 1, C.EYE_RX, C.EYE_RY - 3, blinking);
+        drawBrow(C.BROW_L_X0, by, C.BROW_L_X1, by + 6);
+        drawBrow(C.BROW_R_X0, by + 6, C.BROW_R_X1, by);
+        ctx.fillStyle = FG;
+        ctx.fillRect(C.MOUTH_X0 + 4, my - 1, C.MOUTH_X1 - C.MOUTH_X0 - 8, 2);
       }
 
-      async function handleSyncTime() {
-        setBusy(true);
-        try {
-          await ensureConnected();
-          const payload = buildLocalTimePayload();
-          setStatus("Syncing time...");
-          await sendAndWaitAck(payload);
-          setStatus("Time synced", "ok");
-        } catch (err) {
-          addLog("Error: " + err.message);
-          setStatus(err.name === "NotFoundError" ? "Cancelled" : err.message, "error");
-        } finally {
-          setBusy(false);
-        }
-      }
-
-      async function handleSaveConfig() {
-        setBusy(true);
-        try {
-          await ensureConnected();
-          const commands = [
-            "FACE:" + faceSelect.value,
-            "TOUCH:1:" + touch1.value,
-            "TOUCH:2:" + touch2.value,
-            "TOUCH:3:" + touch3.value,
-            "TOUCH:L:" + touchL.value,
-            "SAVE_CFG"
-          ];
-          setStatus("Saving settings...");
-          for (let i = 0; i < commands.length; i++) {
-            await sendAndWaitAck(commands[i]);
-          }
-          setStatus("Saved to DeskBuddy", "ok");
-        } catch (err) {
-          addLog("Error: " + err.message);
-          setStatus(err.name === "NotFoundError" ? "Cancelled" : err.message, "error");
-        } finally {
-          setBusy(false);
-        }
-      }
-
-      function checkSupportOnLoad() {
-        const hasBluetooth = typeof navigator !== "undefined" && !!navigator.bluetooth;
-        if (!hasBluetooth) {
-          supportEl.textContent = "Browser NOT supported - open in Chrome";
-          supportEl.className = "error";
-          setBusy(true);
-          setStatus("Web Bluetooth requires Chrome over HTTPS.", "error");
-          return;
-        }
-        supportEl.textContent = "Web Bluetooth supported";
-        supportEl.className = "ok";
-      }
-
-      connectBtn.addEventListener("click", handleConnectClick);
-      syncBtn.addEventListener("click", handleSyncTime);
-      saveBtn.addEventListener("click", handleSaveConfig);
-      checkSupportOnLoad();
-    })();
+      requestAnimationFrame(render);
+    }
+    requestAnimationFrame(render);
   </script>
 </body>
-
 </html>
