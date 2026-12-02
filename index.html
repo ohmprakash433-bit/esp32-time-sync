@@ -196,6 +196,45 @@
       gap: 10px;
     }
 
+    .volume-row {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .btn-vol {
+      background: #0ea5e9;
+    }
+
+    .vol-value {
+      font-size: 1.4rem;
+      font-weight: 800;
+      min-width: 64px;
+      text-align: center;
+      color: var(--accent);
+    }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .slider-row span {
+      font-size: 0.8rem;
+      color: #94a3b8;
+      width: 24px;
+      text-align: center;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      height: 36px;
+    }
+
     .log-box {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.8rem;
@@ -236,8 +275,21 @@
       <div class="card-title">Faces</div>
       <div class="face-grid" id="faceGrid"></div>
       <button id="exprBtn" class="btn-expr" type="button">Next Expression</button>
-      <p class="hint" style="margin-top:10px;">The full face is drawn on the OLED. Tap a face to show it on the device.
-      </p>
+      <p class="hint" style="margin-top:10px;">The full face is drawn on the OLED. Tap a face to show it on the device.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Speaker Volume</div>
+      <div class="volume-row">
+        <button id="volDownBtn" class="btn-vol" type="button">− Down</button>
+        <div id="volValue" class="vol-value">60%</div>
+        <button id="volUpBtn" class="btn-vol" type="button">Up +</button>
+      </div>
+      <div class="slider-row">
+        <span>0</span>
+        <input id="volSlider" type="range" min="0" max="100" step="1" value="60">
+        <span>100</span>
+      </div>
     </div>
 
     <div class="card">
@@ -306,6 +358,10 @@
       const bleText = document.getElementById("bleText");
       const faceGrid = document.getElementById("faceGrid");
       const exprBtn = document.getElementById("exprBtn");
+      const volUpBtn = document.getElementById("volUpBtn");
+      const volDownBtn = document.getElementById("volDownBtn");
+      const volSlider = document.getElementById("volSlider");
+      const volValue = document.getElementById("volValue");
       const touch1 = document.getElementById("touch1");
       const touch2 = document.getElementById("touch2");
       const touch3 = document.getElementById("touch3");
@@ -316,6 +372,7 @@
       const lastReply = document.getElementById("lastReply");
 
       let currentFace = "HAPPY";
+      let currentVolume = 60;
       let isConnected = false;
       let bleDevice = null;
       let writeChar = null;
@@ -338,6 +395,16 @@
         bleStatus.classList.toggle("ok", isConnected);
         bleText.textContent = isConnected ? "Connected to ESP32S3-Clock" : "Disconnected";
         connectBtn.textContent = isConnected ? "Disconnect" : "Connect BLE";
+        const enabled = isConnected;
+        volUpBtn.disabled = !enabled;
+        volDownBtn.disabled = !enabled;
+        volSlider.disabled = !enabled;
+      }
+
+      function setVolumeUi(v) {
+        currentVolume = Math.max(0, Math.min(100, v));
+        volValue.textContent = currentVolume + "%";
+        volSlider.value = currentVolume;
       }
 
       /* Face buttons */
@@ -376,6 +443,7 @@
       populateTouch(touch3, "NEXT_SONG");
       populateTouch(touchL, "EXPRESSIONS");
       updateAccent();
+      setVolumeUi(currentVolume);
       updateBleUi();
 
       /* Replies from 0xFFE2 */
@@ -384,10 +452,22 @@
         lastReply.textContent = text;
 
         /* Device reports its current face, e.g. STATE FACE:LOVE EXPR:0 */
-        const m = text.match(/STATE\s+FACE:([A-Z]+)\s+EXPR:(\d+)/);
-        if (m) {
-          currentFace = m[1];
+        const f = text.match(/STATE\s+FACE:([A-Z]+)\s+EXPR:(\d+)/);
+        if (f) {
+          currentFace = f[1];
           updateAccent();
+        }
+
+        /* Device reports its current volume, e.g. STATE VOL:70 */
+        const v = text.match(/STATE\s+VOL:(\d+)/);
+        if (v) {
+          setVolumeUi(parseInt(v[1], 10));
+        }
+
+        /* Reply to a VOL:... command, e.g. OK VOL:70 */
+        const ok = text.match(/^OK\s+VOL:(\d+)/);
+        if (ok) {
+          setVolumeUi(parseInt(ok[1], 10));
         }
 
         if (pendingAck && (text.startsWith("OK") || text.startsWith("ERR"))) {
@@ -497,6 +577,25 @@
           return;
         }
         await runCommand("EXPR:NEXT");
+      });
+
+      volUpBtn.addEventListener("click", async function () {
+        if (!isConnected) return;
+        await runCommand("VOL:UP");
+      });
+
+      volDownBtn.addEventListener("click", async function () {
+        if (!isConnected) return;
+        await runCommand("VOL:DOWN");
+      });
+
+      volSlider.addEventListener("input", function () {
+        volValue.textContent = volSlider.value + "%";
+      });
+
+      volSlider.addEventListener("change", async function () {
+        if (!isConnected) return;
+        await runCommand("VOL:SET:" + volSlider.value);
       });
 
       syncBtn.addEventListener("click", async function () {
