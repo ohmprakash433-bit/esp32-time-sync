@@ -16,7 +16,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 24px;
+      padding: 20px;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #0f172a;
       color: #f8fafc;
@@ -24,24 +24,44 @@
 
     main {
       width: 100%;
-      max-width: 420px;
+      max-width: 460px;
       background: #1e293b;
       border-radius: 20px;
-      padding: 32px 24px;
-      text-align: center;
+      padding: 28px 22px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
     }
 
     h1 {
       font-size: 1.5rem;
       font-weight: 700;
-      margin-bottom: 8px;
+      text-align: center;
+      margin-bottom: 6px;
     }
 
     .subtitle {
       font-size: 0.95rem;
       color: #94a3b8;
-      margin-bottom: 28px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+
+    #browserSupport {
+      text-align: center;
+      font-size: 0.92rem;
+      font-weight: 600;
+      padding: 10px 12px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      background: #0f172a;
+      color: #cbd5e1;
+    }
+
+    #browserSupport.ok {
+      color: #4ade80;
+    }
+
+    #browserSupport.error {
+      color: #f87171;
     }
 
     #syncBtn {
@@ -70,10 +90,11 @@
     }
 
     #status {
-      margin-top: 24px;
-      min-height: 3rem;
+      margin-top: 18px;
+      min-height: 2.6rem;
       font-size: 1.05rem;
       line-height: 1.4;
+      text-align: center;
       color: #e2e8f0;
       word-break: break-word;
     }
@@ -85,28 +106,71 @@
     #status.error {
       color: #f87171;
     }
+
+    .debug-label {
+      margin-top: 18px;
+      margin-bottom: 6px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    #debugLog {
+      width: 100%;
+      height: 210px;
+      overflow-y: auto;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0b1120;
+      border: 1px solid #334155;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body>
   <main>
     <h1>ESP32S3-Clock</h1>
     <p class="subtitle">Web Bluetooth Time Sync</p>
+    <p id="browserSupport">Checking browser support...</p>
     <button id="syncBtn" type="button">Sync Time</button>
     <p id="status" role="status" aria-live="polite">Ready</p>
+    <p class="debug-label">Debug Log</p>
+    <pre id="debugLog"></pre>
   </main>
 
   <script>
     (function () {
       const syncBtn = document.getElementById("syncBtn");
       const statusEl = document.getElementById("status");
+      const supportEl = document.getElementById("browserSupport");
+      const debugEl = document.getElementById("debugLog");
+
+      function pad2(value) {
+        return String(value).padStart(2, "0");
+      }
+
+      function logTimestamp() {
+        const d = new Date();
+        const ms = String(d.getMilliseconds()).padStart(3, "0");
+        return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds()) + "." + ms;
+      }
+
+      function addLog(message) {
+        const line = "[" + logTimestamp() + "] " + message;
+        debugEl.textContent += (debugEl.textContent ? "\n" : "") + line;
+        debugEl.scrollTop = debugEl.scrollHeight;
+      }
 
       function setStatus(message, stateClass) {
         statusEl.textContent = message;
         statusEl.className = stateClass || "";
-      }
-
-      function pad2(value) {
-        return String(value).padStart(2, "0");
       }
 
       function buildLocalTimePayload() {
@@ -120,50 +184,89 @@
         return "TIME:" + year + "-" + month + "-" + day + " " + hours + ":" + minutes + ":" + seconds;
       }
 
-      async function syncTime() {
-        if (!navigator.bluetooth) {
-          setStatus("Web Bluetooth is not supported in this browser.", "error");
+      async function checkSupportOnLoad() {
+        addLog("Page loaded");
+        const hasBluetooth = typeof navigator !== "undefined" && !!navigator.bluetooth;
+        addLog("navigator.bluetooth present: " + (hasBluetooth ? "yes" : "no"));
+
+        if (!hasBluetooth) {
+          supportEl.textContent = "Browser NOT supported - open in Chrome";
+          supportEl.className = "error";
+          syncBtn.disabled = true;
+          setStatus("Disabled: Web Bluetooth requires Chrome on Android over HTTPS.", "error");
           return;
         }
 
+        supportEl.textContent = "Browser: Web Bluetooth supported";
+        supportEl.className = "ok";
+
+        if (typeof navigator.bluetooth.getAvailability === "function") {
+          try {
+            const available = await navigator.bluetooth.getAvailability();
+            addLog("Bluetooth available (getAvailability): " + available);
+          } catch (err) {
+            addLog("getAvailability error: " + err.name + ": " + err.message);
+          }
+        } else {
+          addLog("Bluetooth getAvailability(): not supported by browser");
+        }
+      }
+
+      async function syncTime() {
+        addLog("Sync Time button tapped");
         syncBtn.disabled = true;
         let device = null;
 
         try {
           setStatus("Requesting device...");
+          addLog("requestDevice started (name='ESP32S3-Clock', optionalServices=[0xFFE0])");
           device = await navigator.bluetooth.requestDevice({
             filters: [{ name: "ESP32S3-Clock" }],
             optionalServices: [0xFFE0]
           });
+          addLog("Device chosen: " + (device.name || "(unnamed)") + " [" + device.id + "]");
 
           setStatus("Connecting...");
+          addLog("Connecting to GATT server...");
           const server = await device.gatt.connect();
+          addLog("Connected to GATT server");
+
           const service = await server.getPrimaryService(0xFFE0);
+          addLog("Service found: 0xFFE0");
+
           const characteristic = await service.getCharacteristic(0xFFE1);
+          addLog("Characteristic found: 0xFFE1");
 
           const payload = buildLocalTimePayload();
           setStatus("Writing time: " + payload);
+          addLog("Write started: " + payload);
 
           const encoded = new TextEncoder().encode(payload);
           await characteristic.writeValueWithResponse(encoded);
 
+          addLog("Write succeeded");
           setStatus("Synced", "ok");
         } catch (err) {
-          if (err && err.name === "NotFoundError") {
+          const errName = err && err.name ? err.name : "Error";
+          const errMsg = err && err.message ? err.message : String(err);
+          addLog("Failed: " + errName + ": " + errMsg);
+
+          if (errName === "NotFoundError") {
             setStatus("Cancelled");
           } else {
-            const msg = err && err.message ? err.message : String(err);
-            setStatus(msg, "error");
+            setStatus(errName + ": " + errMsg, "error");
           }
         } finally {
           if (device && device.gatt && device.gatt.connected) {
             device.gatt.disconnect();
+            addLog("Disconnected from GATT server");
           }
           syncBtn.disabled = false;
         }
       }
 
       syncBtn.addEventListener("click", syncTime);
+      checkSupportOnLoad();
     })();
   </script>
 </body>
