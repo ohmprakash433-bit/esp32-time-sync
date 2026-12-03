@@ -1,772 +1,249 @@
-<!DOCTYPE html>
-<html lang="en">
+/*
+ * main.c – Application entry point for s3_offline_assistant
+ * ESP-IDF v5.5.2  –  ESP32-S3 Mini (4MB Flash, Quad PSRAM)
+ *
+ * Core Pinning:
+ *   Core 1: ESP-SR Voice Recognition (AFE + WakeNet9 + MultiNet7)
+ *   Core 0: Bluedroid BLE Stack, Touch Gesture State Machine, OLED UI Task
+ */
 
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DeskBuddy Studio</title>
-  <style>
-    :root {
-      --accent: #facc15;
+#include "esp_bt.h"
+#include "esp_bt_main.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs_flash.h"
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "ble_hid_media.h"
+#include "ble_time_sync.h"
+#include "driver/gpio.h"
+#include "driver/temperature_sensor.h"
+#include "led_strip.h"
+#include "oled_ssd1306.h"
+#include "smart_features.h"
+
+static const char *TAG = "main";
+
+/* ── Turn off onboard WS2812 addressable RGB pixel using led_strip (RMT) ── */
+static void turn_off_onboard_leds(void) {
+  /* Only GPIO 48 is the onboard WS2812 RGB LED; not shared with OLED (8,9),
+   * ADC (2), touch (1), mic (4,5,6), or speaker (10,11,12). */
+  led_strip_config_t strip_config = {
+      .strip_gpio_num = GPIO_NUM_48,
+      .max_leds = 1,
+      .led_model = LED_MODEL_WS2812,
+      .led_pixel_format = LED_PIXEL_FORMAT_GRB,
+      .flags = {.invert_out = false},
+  };
+  led_strip_rmt_config_t rmt_config = {
+      .clk_src = RMT_CLK_SRC_DEFAULT,
+      .resolution_hz = 10 * 1000 * 1000, /* 10 MHz */
+      .flags = {.with_dma = false},
+  };
+  led_strip_handle_t led_strip = NULL;
+  if (led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip) ==
+          ESP_OK &&
+      led_strip) {
+    led_strip_set_pixel(led_strip, 0, 0, 0, 0);
+    led_strip_refresh(led_strip);
+    ESP_LOGI(TAG, "Onboard RGB LED off (GPIO 48, led_strip)");
+  } else {
+    ESP_LOGW(TAG, "Failed to init led_strip on GPIO 48");
+  }
+}
+
+/* ── Log Heap and PSRAM Memory Status ── */
+static void print_memory_info(void) {
+  size_t free_internal =
+      heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  size_t min_internal =
+      heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  size_t total_psram = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+
+  ESP_LOGI(TAG, "==================================================");
+  ESP_LOGI(TAG, "ESP32-S3 Offline Assistant System Boot");
+  ESP_LOGI(TAG, "Free Internal SRAM : %u bytes (Min Lifetime: %u bytes)",
+           free_internal, min_internal);
+  ESP_LOGI(TAG, "Free PSRAM         : %u / %u bytes", free_psram, total_psram);
+  ESP_LOGI(TAG, "==================================================");
+}
+
+void app_main(void) {
+  ESP_LOGI(TAG, "[STEP 0] Booting s3_offline_assistant...");
+
+  /* Turn off bright onboard WS2812 LED immediately */
+  turn_off_onboard_leds();
+
+  /* ──────────────────────────────────────────────────
+   *  1.  OLED Display Driver Init & Splash Screen FIRST
+   * ──────────────────────────────────────────────────*/
+  ESP_LOGI(TAG, "[STEP 1] Initializing SH1106 OLED display...");
+  oled_init();
+  oled_show_boot_status("OLED OK", "SH1106 1.3\"");
+  vTaskDelay(pdMS_TO_TICKS(500));
+  ESP_LOGI(TAG, "[STEP 1] OLED display initialized and splash shown");
+  ESP_LOGI(TAG, "[HEAP after OLED] Free Internal=%u B, Largest Block=%u B",
+           heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+           heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
+                                            MALLOC_CAP_8BIT));
+
+  /* ──────────────────────────────────────────────────
+   *  2.  NVS Flash
+   * ──────────────────────────────────────────────────*/
+  ESP_LOGI(TAG, "[STEP 2] Initializing NVS flash...");
+  esp_err_t err = nvs_flash_init();
+  if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
+      err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    ESP_LOGW(TAG, "NVS: partition truncated/corrupt, erasing and re-init");
+    nvs_flash_erase();
+    err = nvs_flash_init();
+  }
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "[STEP 2] NVS flash init failed: %s (0x%x)",
+             esp_err_to_name(err), err);
+    oled_show_boot_status("FAIL: NVS", esp_err_to_name(err));
+    vTaskDelay(pdMS_TO_TICKS(500));
+  } else {
+    ESP_LOGI(TAG, "[STEP 2] NVS flash ready");
+  }
+
+  /* ──────────────────────────────────────────────────
+   *  3.  Print Free Heap and PSRAM on Boot
+   * ──────────────────────────────────────────────────*/
+  print_memory_info();
+
+  /* ──────────────────────────────────────────────────
+   *  4.  Bluetooth Stack Init (Core 0 Bluedroid BLE)
+   * ──────────────────────────────────────────────────*/
+  ESP_LOGI(TAG, "[STEP 4] Initializing Bluetooth BLE stack...");
+  oled_show_boot_status("BT starting", NULL);
+  vTaskDelay(pdMS_TO_TICKS(500));
+  bool bt_ok = true;
+  const char *bt_fail_step = NULL;
+
+  err = esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG,
+             "esp_bt_controller_mem_release(CLASSIC_BT) returned %s (0x%x)",
+             esp_err_to_name(err), err);
+  }
+
+  esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+  err = esp_bt_controller_init(&bt_cfg);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_bt_controller_init failed: %s (0x%x)",
+             esp_err_to_name(err), err);
+    bt_ok = false;
+    bt_fail_step = "bt_ctrl_init";
+  }
+
+  if (bt_ok) {
+    err = esp_bt_controller_enable(ESP_BT_MODE_BLE);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "esp_bt_controller_enable(BLE) failed: %s (0x%x)",
+               esp_err_to_name(err), err);
+      bt_ok = false;
+      bt_fail_step = "bt_ctrl_enable";
     }
+  }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      -webkit-tap-highlight-color: transparent;
+  if (bt_ok) {
+    err = esp_bluedroid_init();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "esp_bluedroid_init failed: %s (0x%x)",
+               esp_err_to_name(err), err);
+      bt_ok = false;
+      bt_fail_step = "bluedroid_init";
     }
+  }
 
-    html,
-    body {
-      min-height: 100%;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: #f8fafc;
-      background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--accent) 22%, #060911) 0%, #060911 60%, #02040a 100%);
-      transition: background 0.35s ease;
-      user-select: none;
+  if (bt_ok) {
+    err = esp_bluedroid_enable();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "esp_bluedroid_enable failed: %s (0x%x)",
+               esp_err_to_name(err), err);
+      bt_ok = false;
+      bt_fail_step = "bluedroid_en";
     }
+  }
 
-    .page {
-      max-width: 520px;
-      margin: 0 auto;
-      padding: 18px 16px 32px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
+  if (bt_ok) {
+    ESP_LOGI(TAG, "[STEP 4] Bluetooth BLE stack initialized");
+    /* ──────────────────────────────────────────────────
+     *  5.  BLE HID Consumer Control & Auto-Sync Client
+     * ──────────────────────────────────────────────────*/
+    ESP_LOGI(
+        TAG,
+        "[STEP 5] Registering BLE HID, Serial Sync, and GATTC services...");
+    ble_hid_init();
+    ble_time_sync_init();
+    oled_show_boot_status("BT ready", "Advertising ON");
+    vTaskDelay(pdMS_TO_TICKS(500));
+    ESP_LOGI(TAG, "[STEP 5] BLE services registered");
+    ESP_LOGI(TAG, "[HEAP after BT] Free Internal=%u B, Largest Block=%u B",
+             heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL |
+                                              MALLOC_CAP_8BIT));
+  } else {
+    ESP_LOGE(TAG, "[STEP 4] Bluetooth disabled due to init/enable failure; "
+                  "continuing without BLE");
+    oled_show_boot_status("FAIL: BT", bt_fail_step);
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+
+  /* ──────────────────────────────────────────────────
+   *  6.  Smart Features Init (ADC, Touch, Audio)
+   * ──────────────────────────────────────────────────*/
+  ESP_LOGI(TAG, "[STEP 6] Initializing smart features (ADC/Touch/Audio)...");
+  smart_features_init();
+  ESP_LOGI(TAG, "[STEP 6] Smart features ready");
+
+  /* ──────────────────────────────────────────────────
+   *  7.  Launch FreeRTOS Tasks with Core Pinning:
+   *      - Voice Task: Core 1 (priority 5, 8KB stack in PSRAM/SRAM)
+   *      - OLED Task : Core 0 (priority 2, 4KB stack)
+   * ──────────────────────────────────────────────────*/
+  ESP_LOGI(TAG, "[STEP 7] Launching FreeRTOS tasks (OLED/UI/BT->Core 0)...");
+#if ENABLE_VOICE
+  xTaskCreatePinnedToCore(voice_task, "voice_ai", 8192, NULL, 5, NULL, 1);
+#else
+  ESP_LOGI(TAG, "Voice disabled (no PSRAM)");
+#endif
+  xTaskCreatePinnedToCore(oled_task, "oled_ui", 4096, NULL, 2, NULL, 0);
+
+  ESP_LOGI(TAG, "[STEP 7] System startup complete");
+
+  /* ──────────────────────────────────────────────────
+   *  8.  Supervisory Idle Loop (Background Health & Temp Monitor)
+   * ──────────────────────────────────────────────────*/
+  temperature_sensor_handle_t temp_sensor = NULL;
+  temperature_sensor_config_t temp_cfg =
+      TEMPERATURE_SENSOR_CONFIG_DEFAULT(10, 80);
+  if (temperature_sensor_install(&temp_cfg, &temp_sensor) == ESP_OK) {
+    temperature_sensor_enable(temp_sensor);
+  } else {
+    temp_sensor = NULL;
+  }
+
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(10000));
+    size_t free_internal =
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    size_t min_internal = heap_caps_get_minimum_free_size(
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    size_t free_psram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    ESP_LOGI(TAG,
+             "Health check: Free Internal=%u B (Min=%u B), Free PSRAM=%u B",
+             free_internal, min_internal, free_psram);
+    float tsens_c = 0.0f;
+    if (temp_sensor &&
+        temperature_sensor_get_celsius(temp_sensor, &tsens_c) == ESP_OK) {
+      ESP_LOGI(TAG, "Chip temp: %.1f C", tsens_c);
     }
-
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    h1 {
-      font-size: 1.15rem;
-      font-weight: 800;
-    }
-
-    .subtitle {
-      font-size: 0.78rem;
-      color: #94a3b8;
-      margin-top: 2px;
-    }
-
-    .card {
-      background: rgba(15, 23, 42, 0.7);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 16px;
-      padding: 14px;
-    }
-
-    .card-title {
-      font-size: 0.76rem;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: #94a3b8;
-      margin-bottom: 10px;
-    }
-
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.9rem;
-      font-weight: 600;
-      color: #cbd5e1;
-    }
-
-    .dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: #64748b;
-    }
-
-    .status-pill.ok .dot {
-      background: #4ade80;
-      box-shadow: 0 0 10px #4ade80;
-    }
-
-    button {
-      min-height: 46px;
-      padding: 10px 16px;
-      border: none;
-      border-radius: 12px;
-      font-size: 0.95rem;
-      font-weight: 700;
-      color: #ffffff;
-      background: #2563eb;
-      cursor: pointer;
-      touch-action: manipulation;
-      transition: transform 0.1s ease, opacity 0.15s ease, box-shadow 0.2s ease;
-    }
-
-    button:active:not(:disabled) {
-      transform: scale(0.97);
-    }
-
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn-save {
-      background: #059669;
-    }
-
-    .btn-expr {
-      width: 100%;
-      margin-top: 12px;
-      background: #7c3aed;
-    }
-
-    .btn-vol {
-      background: #0ea5e9;
-    }
-
-    .face-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-    }
-
-    @media (min-width: 440px) {
-      .face-grid {
-        grid-template-columns: repeat(4, 1fr);
-      }
-    }
-
-    .face-btn {
-      position: relative;
-      min-height: 78px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      background: rgba(30, 41, 59, 0.85);
-      border: 2px solid rgba(255, 255, 255, 0.1);
-      border-radius: 16px;
-      color: #f8fafc;
-      font-size: 0.82rem;
-      font-weight: 600;
-    }
-
-    .face-btn .sound-ind {
-      position: absolute;
-      top: 6px;
-      right: 7px;
-      font-size: 0.72rem;
-      line-height: 1;
-      opacity: 0;
-      transform: scale(0.7);
-      transition: opacity 0.15s ease, transform 0.2s ease;
-      pointer-events: none;
-    }
-
-    .face-btn.playing .sound-ind {
-      opacity: 1;
-      transform: scale(1.15);
-    }
-
-    .face-btn .emoji {
-      font-size: 1.9rem;
-      line-height: 1;
-    }
-
-    .face-btn.active {
-      border-color: var(--btn-accent);
-      box-shadow: 0 0 18px color-mix(in srgb, var(--btn-accent) 60%, transparent);
-      background: color-mix(in srgb, var(--btn-accent) 18%, #1e293b);
-    }
-
-    .row {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      margin-bottom: 10px;
-    }
-
-    .row:last-child {
-      margin-bottom: 0;
-    }
-
-    label {
-      font-size: 0.84rem;
-      font-weight: 600;
-      color: #cbd5e1;
-    }
-
-    select {
-      width: 100%;
-      min-height: 44px;
-      padding: 8px 10px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      background: #1e293b;
-      color: #f8fafc;
-      font-size: 0.9rem;
-    }
-
-    .action-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-
-    .volume-row {
-      display: grid;
-      grid-template-columns: 1fr auto 1fr;
-      gap: 10px;
-      align-items: center;
-      margin-bottom: 12px;
-    }
-
-    .vol-value {
-      font-size: 1.4rem;
-      font-weight: 800;
-      min-width: 64px;
-      text-align: center;
-      color: var(--accent);
-    }
-
-    .slider-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .slider-row span {
-      font-size: 0.8rem;
-      color: #94a3b8;
-      width: 24px;
-      text-align: center;
-    }
-
-    input[type="range"] {
-      flex: 1;
-      accent-color: var(--accent);
-      height: 36px;
-    }
-
-    .log-box {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem;
-      line-height: 1.5;
-      color: #cbd5e1;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .log-box span {
-      color: #94a3b8;
-    }
-
-    .hint {
-      font-size: 0.78rem;
-      color: #94a3b8;
-      line-height: 1.4;
-    }
-
-    .switch-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .switch-row label {
-      cursor: pointer;
-    }
-
-    .switch-row input[type="checkbox"] {
-      width: 22px;
-      height: 22px;
-      accent-color: #2563eb;
-      cursor: pointer;
-    }
-
-    .switch-row input[type="checkbox"]:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-  </style>
-</head>
-
-<body>
-  <div class="page">
-    <header>
-      <div>
-        <h1>DeskBuddy Studio</h1>
-        <div class="subtitle">Choose the face shown on the OLED</div>
-      </div>
-      <button id="connectBtn" type="button">Connect BLE</button>
-    </header>
-
-    <div class="card">
-      <span id="bleStatus" class="status-pill"><span class="dot"></span><span id="bleText">Disconnected</span></span>
-    </div>
-
-    <div class="card">
-      <div class="card-title">Faces</div>
-      <div class="face-grid" id="faceGrid"></div>
-      <button id="exprBtn" class="btn-expr" type="button">Next Expression</button>
-      <p class="hint" style="margin-top:10px;">The full face is drawn on the OLED. Tap a face to show it on the device, or long-press to preview its sound.
-      </p>
-    </div>
-
-    <div class="card">
-      <div class="card-title">Speaker Volume</div>
-      <div class="volume-row">
-        <button id="volDownBtn" class="btn-vol" type="button">− Down</button>
-        <div id="volValue" class="vol-value">60%</div>
-        <button id="volUpBtn" class="btn-vol" type="button">Up +</button>
-      </div>
-      <div class="slider-row">
-        <span>0</span>
-        <input id="volSlider" type="range" min="0" max="100" step="1" value="60">
-        <span>100</span>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">Tap Beep</div>
-      <div class="switch-row">
-        <label for="beepToggle">Beep on each tap</label>
-        <input id="beepToggle" type="checkbox" checked disabled>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title">Touch Actions</div>
-      <div class="row">
-        <label for="touch1">Single Tap</label>
-        <select id="touch1"></select>
-      </div>
-      <div class="row">
-        <label for="touch2">Double Tap</label>
-        <select id="touch2"></select>
-      </div>
-      <div class="row">
-        <label for="touch3">Triple Tap</label>
-        <select id="touch3"></select>
-      </div>
-      <div class="row">
-        <label for="touchL">Long Press (1 s)</label>
-        <select id="touchL"></select>
-      </div>
-      <p class="hint" style="margin-top:10px;">A tap plays the current face's sound. Double tap plays it twice, triple tap three times, and long press plays a chime then runs the action.</p>
-    </div>
-
-    <div class="action-row">
-      <button id="syncBtn" type="button">Sync Phone Time</button>
-      <button id="saveBtn" class="btn-save" type="button">Save to DeskBuddy</button>
-    </div>
-
-    <div class="card log-box">
-      <div><span>Log:</span> <strong id="logLine">Ready</strong></div>
-      <div><span>Last reply:</span> <strong id="lastReply">-</strong></div>
-    </div>
-  </div>
-
-  <script>
-    (function () {
-      const SERVICE_UUID = 0xFFE0;
-      const WRITE_UUID = 0xFFE1;
-      const ACK_UUID = 0xFFE2;
-
-      const FACES = [
-        { id: "HAPPY", emoji: "😊", label: "Happy", accent: "#facc15" },
-        { id: "CUTE", emoji: "🥰", label: "Cute", accent: "#f472b6" },
-        { id: "WINK", emoji: "😉", label: "Wink", accent: "#fb923c" },
-        { id: "LOVE", emoji: "😍", label: "Love", accent: "#ef4444" },
-        { id: "COOL", emoji: "😎", label: "Cool", accent: "#22d3ee" },
-        { id: "SLEEPY", emoji: "😴", label: "Sleepy", accent: "#a78bfa" },
-        { id: "ANGRY", emoji: "😠", label: "Focused", accent: "#f97316" },
-        { id: "CLOCK", emoji: "🕒", label: "Clock", accent: "#4ade80" }
-      ];
-
-      const TOUCH_ACTIONS = [
-        { value: "WAKE", label: "Wake / Listening" },
-        { value: "PLAY_PAUSE", label: "Music: Play / Pause" },
-        { value: "NEXT_SONG", label: "Music: Next Song" },
-        { value: "PREV_SONG", label: "Music: Previous Song" },
-        { value: "CYCLE_FACE", label: "Cycle Face" },
-        { value: "EXPRESSIONS", label: "Expressions" },
-        { value: "POMODORO", label: "Pomodoro Timer" },
-        { value: "MIC_MUTE", label: "Microphone Mute" },
-        { value: "FIND_PHONE", label: "Find my phone" },
-        { value: "FACE_SOUND", label: "Face Sound" },
-        { value: "NONE", label: "None" }
-      ];
-
-      const connectBtn = document.getElementById("connectBtn");
-      const bleStatus = document.getElementById("bleStatus");
-      const bleText = document.getElementById("bleText");
-      const faceGrid = document.getElementById("faceGrid");
-      const exprBtn = document.getElementById("exprBtn");
-      const volUpBtn = document.getElementById("volUpBtn");
-      const volDownBtn = document.getElementById("volDownBtn");
-      const volSlider = document.getElementById("volSlider");
-      const volValue = document.getElementById("volValue");
-      const touch1 = document.getElementById("touch1");
-      const touch2 = document.getElementById("touch2");
-      const touch3 = document.getElementById("touch3");
-      const touchL = document.getElementById("touchL");
-      const beepToggle = document.getElementById("beepToggle");
-      const syncBtn = document.getElementById("syncBtn");
-      const saveBtn = document.getElementById("saveBtn");
-      const logLine = document.getElementById("logLine");
-      const lastReply = document.getElementById("lastReply");
-
-      let currentFace = "HAPPY";
-      let currentVolume = 60;
-      let isConnected = false;
-      let bleDevice = null;
-      let writeChar = null;
-      let ackChar = null;
-      let pendingAck = null;
-
-      function setLog(msg) {
-        logLine.textContent = msg;
-      }
-
-      function updateAccent() {
-        const f = FACES.find((x) => x.id === currentFace) || FACES[0];
-        document.documentElement.style.setProperty("--accent", f.accent);
-        Array.from(faceGrid.children).forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.face === currentFace);
-        });
-      }
-
-      function setVolumeUi(v) {
-        currentVolume = Math.max(0, Math.min(100, v));
-        volValue.textContent = currentVolume + "%";
-        volSlider.value = currentVolume;
-      }
-
-      function updateBleUi() {
-        bleStatus.classList.toggle("ok", isConnected);
-        bleText.textContent = isConnected ? "Connected to ESP32S3-Clock" : "Disconnected";
-        connectBtn.textContent = isConnected ? "Disconnect" : "Connect BLE";
-        beepToggle.disabled = !isConnected;
-        volUpBtn.disabled = !isConnected;
-        volDownBtn.disabled = !isConnected;
-        volSlider.disabled = !isConnected;
-      }
-
-      function flashSound(btn) {
-        btn.classList.add("playing");
-        clearTimeout(btn._sndTimer);
-        btn._sndTimer = setTimeout(function () {
-          btn.classList.remove("playing");
-        }, 800);
-      }
-
-      /* Face buttons */
-      FACES.forEach(function (f) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "face-btn";
-        btn.dataset.face = f.id;
-        btn.title = f.label + " (tap to select, hold to preview sound)";
-        btn.style.setProperty("--btn-accent", f.accent);
-        btn.innerHTML = '<span class="sound-ind" aria-hidden="true">🔊</span><span class="emoji">' + f.emoji + '</span><span>' + f.label + '</span>';
-
-        let holdTimer = null;
-        let longPressFired = false;
-
-        btn.addEventListener("pointerdown", function () {
-          longPressFired = false;
-          clearTimeout(holdTimer);
-          holdTimer = setTimeout(async function () {
-            longPressFired = true;
-            if (!isConnected) {
-              setLog("Not connected. Tap Connect BLE first.");
-              return;
-            }
-            flashSound(btn);
-            await runCommand("PREVIEW:" + f.id);
-          }, 550);
-        });
-
-        function cancelHold() {
-          clearTimeout(holdTimer);
-        }
-        btn.addEventListener("pointerup", cancelHold);
-        btn.addEventListener("pointerleave", cancelHold);
-        btn.addEventListener("pointercancel", cancelHold);
-
-        btn.addEventListener("click", async function () {
-          if (longPressFired) {
-            longPressFired = false;
-            return;
-          }
-          currentFace = f.id;
-          updateAccent();
-          if (!isConnected) {
-            setLog("Not connected. Tap Connect BLE first.");
-            return;
-          }
-          flashSound(btn);
-          await runCommand("FACE:" + f.id);
-        });
-        faceGrid.appendChild(btn);
-      });
-
-      function populateTouch(el, def) {
-        TOUCH_ACTIONS.forEach(function (act) {
-          const opt = document.createElement("option");
-          opt.value = act.value;
-          opt.textContent = act.label;
-          if (act.value === def) opt.selected = true;
-          el.appendChild(opt);
-        });
-      }
-
-      populateTouch(touch1, "NONE");
-      populateTouch(touch2, "PLAY_PAUSE");
-      populateTouch(touch3, "NEXT_SONG");
-      populateTouch(touchL, "EXPRESSIONS");
-      updateAccent();
-      setVolumeUi(currentVolume);
-      updateBleUi();
-
-      /* Replies from 0xFFE2 */
-      function onAckNotify(event) {
-        const text = new TextDecoder().decode(event.target.value).trim();
-        lastReply.textContent = text;
-
-        /* Device reports its current face, e.g. STATE FACE:LOVE EXPR:0 */
-        const f = text.match(/STATE\s+FACE:([A-Z]+)\s+EXPR:(\d+)/);
-        if (f) {
-          currentFace = f[1];
-          updateAccent();
-        }
-
-        /* Device reports its current volume, e.g. STATE VOL:70 */
-        const v = text.match(/STATE\b.*\bVOL:(\d+)/);
-        if (v) {
-          setVolumeUi(parseInt(v[1], 10));
-        }
-
-        /* Reply to a volume command, e.g. OK VOL:70 */
-        const ok = text.match(/^OK\s+VOL:(\d+)/);
-        if (ok) {
-          setVolumeUi(parseInt(ok[1], 10));
-        }
-
-        /* Device reports tap beep state, e.g. STATE BEEP:ON */
-        const mb = text.match(/STATE\b.*\bBEEP:(ON|OFF)/);
-        if (mb) {
-          beepToggle.checked = (mb[1] === "ON");
-        }
-
-        if (pendingAck && (text.startsWith("OK") || text.startsWith("ERR"))) {
-          const resolver = pendingAck;
-          pendingAck = null;
-          resolver(text);
-        }
-      }
-
-      async function ensureConnected() {
-        if (isConnected && writeChar) return;
-        if (!navigator.bluetooth) {
-          throw new Error("Use Chrome over HTTPS (Web Bluetooth)");
-        }
-        if (!bleDevice) {
-          setLog("Choose ESP32S3-Clock...");
-          bleDevice = await navigator.bluetooth.requestDevice({
-            filters: [{ name: "ESP32S3-Clock" }],
-            optionalServices: [SERVICE_UUID]
-          });
-          bleDevice.addEventListener("gattserverdisconnected", function () {
-            isConnected = false;
-            writeChar = null;
-            ackChar = null;
-            updateBleUi();
-            setLog("Disconnected");
-          });
-        }
-
-        setLog("Connecting...");
-        const server = await bleDevice.gatt.connect();
-        const service = await server.getPrimaryService(SERVICE_UUID);
-        writeChar = await service.getCharacteristic(WRITE_UUID);
-
-        try {
-          ackChar = await service.getCharacteristic(ACK_UUID);
-          await ackChar.startNotifications();
-          ackChar.removeEventListener("characteristicvaluechanged", onAckNotify);
-          ackChar.addEventListener("characteristicvaluechanged", onAckNotify);
-        } catch (e) {
-          ackChar = null;
-        }
-
-        isConnected = true;
-        updateBleUi();
-        setLog(ackChar ? "Connected" : "Connected (firmware has no reply channel)");
-      }
-
-      /* Send a command; wait for OK or ERR when the device has a reply channel */
-      function sendAndWaitAck(cmd, timeoutMs) {
-        const bytes = new TextEncoder().encode(cmd);
-        if (!ackChar) {
-          return writeChar.writeValueWithResponse(bytes).then(function () {
-            return "OK (no ack)";
-          });
-        }
-        return new Promise(function (resolve, reject) {
-          const timer = setTimeout(function () {
-            if (pendingAck) {
-              pendingAck = null;
-              reject(new Error("No reply: " + cmd));
-            }
-          }, timeoutMs || 4000);
-
-          pendingAck = function (line) {
-            clearTimeout(timer);
-            if (line.startsWith("OK")) resolve(line);
-            else reject(new Error(line));
-          };
-
-          writeChar.writeValueWithResponse(bytes).catch(function (err) {
-            clearTimeout(timer);
-            pendingAck = null;
-            reject(err);
-          });
-        });
-      }
-
-      async function runCommand(cmd) {
-        try {
-          setLog("Sending: " + cmd);
-          await sendAndWaitAck(cmd);
-          setLog("Done: " + cmd);
-        } catch (err) {
-          setLog("Error: " + err.message);
-        }
-      }
-
-      connectBtn.addEventListener("click", async function () {
-        if (isConnected && bleDevice && bleDevice.gatt.connected) {
-          bleDevice.gatt.disconnect();
-          return;
-        }
-        connectBtn.disabled = true;
-        try {
-          await ensureConnected();
-          try {
-            const d = new Date();
-            const pad = (n, w) => String(n).padStart(w || 2, "0");
-            const payload = "TIME:" + pad(d.getFullYear(), 4) + "-" + pad(d.getMonth() + 1) + "-" +
-              pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-            await sendAndWaitAck(payload);
-            setLog("Time synced on connect");
-          } catch (syncErr) {
-            setLog("Time sync error: " + syncErr.message);
-          }
-        } catch (err) {
-          setLog(err.name === "NotFoundError" ? "Cancelled" : err.message);
-        } finally {
-          connectBtn.disabled = false;
-        }
-      });
-
-      exprBtn.addEventListener("click", async function () {
-        if (!isConnected) {
-          setLog("Not connected. Tap Connect BLE first.");
-          return;
-        }
-        await runCommand("EXPR:NEXT");
-      });
-
-      volUpBtn.addEventListener("click", async function () {
-        if (!isConnected) return;
-        await runCommand("VOL:UP");
-      });
-
-      volDownBtn.addEventListener("click", async function () {
-        if (!isConnected) return;
-        await runCommand("VOL:DOWN");
-      });
-
-      volSlider.addEventListener("input", function () {
-        volValue.textContent = volSlider.value + "%";
-      });
-
-      volSlider.addEventListener("change", async function () {
-        if (!isConnected) return;
-        await runCommand("VOL:SET:" + volSlider.value);
-      });
-
-      beepToggle.addEventListener("change", async function () {
-        const wantOn = beepToggle.checked;
-        if (!isConnected) {
-          beepToggle.checked = !wantOn;
-          setLog("Not connected. Tap Connect BLE first.");
-          return;
-        }
-        const cmd = wantOn ? "BEEP:ON" : "BEEP:OFF";
-        beepToggle.disabled = true;
-        try {
-          setLog("Sending: " + cmd);
-          await sendAndWaitAck(cmd);
-          setLog("Done: " + cmd);
-        } catch (err) {
-          beepToggle.checked = !wantOn;
-          setLog("Error: " + err.message);
-        } finally {
-          beepToggle.disabled = !isConnected;
-        }
-      });
-
-      syncBtn.addEventListener("click", async function () {
-        syncBtn.disabled = true;
-        try {
-          await ensureConnected();
-          const d = new Date();
-          const pad = (n, w) => String(n).padStart(w || 2, "0");
-          const payload = "TIME:" + pad(d.getFullYear(), 4) + "-" + pad(d.getMonth() + 1) + "-" +
-            pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-          await sendAndWaitAck(payload);
-          setLog("Time synced");
-        } catch (err) {
-          setLog("Error: " + err.message);
-        } finally {
-          syncBtn.disabled = false;
-        }
-      });
-
-      saveBtn.addEventListener("click", async function () {
-        saveBtn.disabled = true;
-        try {
-          await ensureConnected();
-          const cmds = [
-            "FACE:" + currentFace,
-            "TOUCH:1:" + touch1.value,
-            "TOUCH:2:" + touch2.value,
-            "TOUCH:3:" + touch3.value,
-            "TOUCH:L:" + touchL.value,
-            "SAVE_CFG"
-          ];
-          for (let i = 0; i < cmds.length; i++) {
-            await sendAndWaitAck(cmds[i]);
-          }
-          setLog("Saved to DeskBuddy");
-        } catch (err) {
-          setLog("Error: " + err.message);
-        } finally {
-          saveBtn.disabled = false;
-        }
-      });
-    })();
-  </script>
-</body>
-
-</html>
+  }
+}
