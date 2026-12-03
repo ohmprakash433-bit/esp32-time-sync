@@ -661,6 +661,16 @@
         connectBtn.disabled = true;
         try {
           await ensureConnected();
+          try {
+            const d = new Date();
+            const pad = (n, w) => String(n).padStart(w || 2, "0");
+            const payload = "TIME:" + pad(d.getFullYear(), 4) + "-" + pad(d.getMonth() + 1) + "-" +
+              pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+            await sendAndWaitAck(payload);
+            setLog("Time synced on connect");
+          } catch (syncErr) {
+            setLog("Time sync error: " + syncErr.message);
+          }
         } catch (err) {
           setLog(err.name === "NotFoundError" ? "Cancelled" : err.message);
         } finally {
