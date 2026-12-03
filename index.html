@@ -141,6 +141,7 @@
     }
 
     .face-btn {
+      position: relative;
       min-height: 78px;
       display: flex;
       flex-direction: column;
@@ -153,6 +154,23 @@
       color: #f8fafc;
       font-size: 0.82rem;
       font-weight: 600;
+    }
+
+    .face-btn .sound-ind {
+      position: absolute;
+      top: 6px;
+      right: 7px;
+      font-size: 0.72rem;
+      line-height: 1;
+      opacity: 0;
+      transform: scale(0.7);
+      transition: opacity 0.15s ease, transform 0.2s ease;
+      pointer-events: none;
+    }
+
+    .face-btn.playing .sound-ind {
+      opacity: 1;
+      transform: scale(1.15);
     }
 
     .face-btn .emoji {
@@ -298,7 +316,8 @@
       <div class="card-title">Faces</div>
       <div class="face-grid" id="faceGrid"></div>
       <button id="exprBtn" class="btn-expr" type="button">Next Expression</button>
-      <p class="hint" style="margin-top:10px;">The full face is drawn on the OLED. Tap a face to show it on the device.</p>
+      <p class="hint" style="margin-top:10px;">The full face is drawn on the OLED. Tap a face to show it on the device, or long-press to preview its sound.
+      </p>
     </div>
 
     <div class="card">
@@ -341,6 +360,7 @@
         <label for="touchL">Long Press (1 s)</label>
         <select id="touchL"></select>
       </div>
+      <p class="hint" style="margin-top:10px;">A tap plays the current face's sound. Double tap plays it twice, triple tap three times, and long press plays a chime then runs the action.</p>
     </div>
 
     <div class="action-row">
@@ -381,6 +401,7 @@
         { value: "POMODORO", label: "Pomodoro Timer" },
         { value: "MIC_MUTE", label: "Microphone Mute" },
         { value: "FIND_PHONE", label: "Find my phone" },
+        { value: "FACE_SOUND", label: "Face Sound" },
         { value: "NONE", label: "None" }
       ];
 
@@ -439,22 +460,60 @@
         volSlider.disabled = !isConnected;
       }
 
+      function flashSound(btn) {
+        btn.classList.add("playing");
+        clearTimeout(btn._sndTimer);
+        btn._sndTimer = setTimeout(function () {
+          btn.classList.remove("playing");
+        }, 800);
+      }
+
       /* Face buttons */
       FACES.forEach(function (f) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "face-btn";
         btn.dataset.face = f.id;
-        btn.title = f.label;
+        btn.title = f.label + " (tap to select, hold to preview sound)";
         btn.style.setProperty("--btn-accent", f.accent);
-        btn.innerHTML = '<span class="emoji">' + f.emoji + '</span><span>' + f.label + '</span>';
+        btn.innerHTML = '<span class="sound-ind" aria-hidden="true">🔊</span><span class="emoji">' + f.emoji + '</span><span>' + f.label + '</span>';
+
+        let holdTimer = null;
+        let longPressFired = false;
+
+        btn.addEventListener("pointerdown", function () {
+          longPressFired = false;
+          clearTimeout(holdTimer);
+          holdTimer = setTimeout(async function () {
+            longPressFired = true;
+            if (!isConnected) {
+              setLog("Not connected. Tap Connect BLE first.");
+              return;
+            }
+            flashSound(btn);
+            await runCommand("PREVIEW:" + f.id);
+          }, 550);
+        });
+
+        function cancelHold() {
+          clearTimeout(holdTimer);
+        }
+        btn.addEventListener("pointerup", cancelHold);
+        btn.addEventListener("pointerleave", cancelHold);
+        btn.addEventListener("pointercancel", cancelHold);
+
         btn.addEventListener("click", async function () {
+          if (longPressFired) {
+            longPressFired = false;
+            return;
+          }
           currentFace = f.id;
           updateAccent();
           if (!isConnected) {
             setLog("Not connected. Tap Connect BLE first.");
             return;
           }
+          flashSound(btn);
           await runCommand("FACE:" + f.id);
         });
         faceGrid.appendChild(btn);
