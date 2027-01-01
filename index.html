@@ -585,6 +585,7 @@
       let currentVoice = 1;
       let clockLayout = "TIME";
       let isConnected = false;
+      let autoTimeSyncedThisConnect = false;
       let bleDevice = null;
       let writeChar = null;
       let ackChar = null;
@@ -1353,8 +1354,9 @@
           sbClockLayout.value = clockLayout;
         }
 
-        if (text === "REQ:TIME") {
-          sendLocalTime();
+        if (text === "REQ:TIME" && !autoTimeSyncedThisConnect) {
+          autoTimeSyncedThisConnect = true;
+          sendLocalTime("Time synced on connect");
         }
 
         if (pendingAck && (text.startsWith("OK") || text.startsWith("ERR"))) {
@@ -1375,21 +1377,23 @@
           });
           bleDevice.addEventListener("gattserverdisconnected", function () {
             isConnected = false;
+            autoTimeSyncedThisConnect = false;
             writeChar = null;
             ackChar = null;
             updateBleUi();
             setLog("Disconnected");
           });
         }
+        autoTimeSyncedThisConnect = false;
         setLog("Connecting...");
         const server = await bleDevice.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         writeChar = await service.getCharacteristic(WRITE_UUID);
         try {
           ackChar = await service.getCharacteristic(ACK_UUID);
-          await ackChar.startNotifications();
           ackChar.removeEventListener("characteristicvaluechanged", onAckNotify);
           ackChar.addEventListener("characteristicvaluechanged", onAckNotify);
+          await ackChar.startNotifications();
         } catch (e) {
           ackChar = null;
         }
@@ -1509,13 +1513,13 @@
         runCommand("PLAY:PLAYING");
       });
 
-      async function sendLocalTime() {
+      async function sendLocalTime(okMsg) {
         const d = new Date();
         const pad = (n, w) => String(n).padStart(w || 2, "0");
         const payload = "TIME:" + pad(d.getFullYear(), 4) + "-" + pad(d.getMonth() + 1) + "-" +
           pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
         await sendAndWaitAck(payload);
-        setLog("Time synced");
+        setLog(okMsg || "Time synced");
       }
 
       sbAutoSleep.addEventListener("change", function () {
