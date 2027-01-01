@@ -172,6 +172,9 @@
       display: grid;
       grid-template-columns: repeat(2, 1fr);
       gap: 10px;
+      max-height: 290px;
+      overflow-y: auto;
+      padding-right: 4px;
     }
 
     @media (min-width: 440px) {
@@ -438,7 +441,19 @@
         { id: "COOL", emoji: "😎", label: "Cool", accent: "#22d3ee" },
         { id: "SLEEPY", emoji: "😴", label: "Sleepy", accent: "#a78bfa" },
         { id: "ANGRY", emoji: "😠", label: "Focused", accent: "#f97316" },
-        { id: "CLOCK", emoji: "🕒", label: "Clock", accent: "#4ade80" }
+        { id: "CLOCK", emoji: "🕒", label: "Clock", accent: "#4ade80" },
+        { id: "SAD", emoji: "😢", label: "Sad", accent: "#60a5fa" },
+        { id: "SURPRISED", emoji: "😮", label: "Surprised", accent: "#fde047" },
+        { id: "SHY", emoji: "😳", label: "Shy", accent: "#fb7185" },
+        { id: "CONFUSED", emoji: "😕", label: "Confused", accent: "#c084fc" },
+        { id: "EXCITED", emoji: "🤩", label: "Excited", accent: "#fbbf24" },
+        { id: "BORED", emoji: "😒", label: "Bored", accent: "#94a3b8" },
+        { id: "DIZZY", emoji: "😵", label: "Dizzy", accent: "#34d399" },
+        { id: "STARRY", emoji: "🌟", label: "Starry", accent: "#facc15" },
+        { id: "CRYING", emoji: "😭", label: "Crying", accent: "#38bdf8" },
+        { id: "LAUGH", emoji: "😆", label: "Laugh", accent: "#fb923c" },
+        { id: "SCARED", emoji: "😨", label: "Scared", accent: "#a5b4fc" },
+        { id: "PLAYFUL", emoji: "😜", label: "Playful", accent: "#f472b6" }
       ];
 
       const TOUCH_ACTIONS = [
@@ -496,6 +511,7 @@
       let gazeTargetY = 0;
       let gazeTauMs = 40;
       const eyeAnim = [null, null];
+      const tearOffset = [0, 0];
 
       const leftCtx = leftCanvas.getContext("2d");
       const rightCtx = rightCanvas.getContext("2d");
@@ -612,7 +628,8 @@
           pupilY: 0,
           catchlight: true,
           twoCatchlights: false,
-          style: "NORMAL"
+          style: "NORMAL",
+          fx: ""
         };
         if (faceId === "HAPPY") {
           p.open = 0.85;
@@ -654,12 +671,72 @@
         } else if (faceId === "CLOCK") {
           p.style = "CLOCK";
           p.catchlight = false;
+        } else if (faceId === "SAD") {
+          p.open = 0.70;
+          p.lidTop = 0.35;
+          p.lidTilt = panelIdx === 0 ? -0.5 : 0.5;
+          p.browTilt = panelIdx === 0 ? -0.6 : 0.6;
+          p.pupilY = 3;
+        } else if (faceId === "SURPRISED") {
+          p.open = 1.0;
+          p.height = 30;
+          p.pupilR = 4;
+          p.browY = EYE.BROW_Y - 4;
+        } else if (faceId === "SHY") {
+          p.open = 0.80;
+          p.pupilX = -6;
+          p.lidBottom = 0.30;
+          p.fx = "BLUSH";
+        } else if (faceId === "CONFUSED") {
+          p.open = 0.90;
+          p.browTilt = panelIdx === 0 ? 0.7 : -0.3;
+          p.pupilY = -4;
+        } else if (faceId === "EXCITED") {
+          p.open = 1.0;
+          p.pupilR = 12;
+          p.twoCatchlights = true;
+          p.fx = "SPARKLE";
+        } else if (faceId === "BORED") {
+          p.open = 0.35;
+          p.lidTop = 0.60;
+          p.pupilX = 5;
+          p.catchlight = false;
+        } else if (faceId === "DIZZY") {
+          p.open = 1.0;
+          p.style = "DIZZY";
+          p.catchlight = false;
+        } else if (faceId === "STARRY") {
+          p.open = 1.0;
+          p.style = "STARRY";
+          p.twoCatchlights = true;
+        } else if (faceId === "CRYING") {
+          p.open = 0.85;
+          p.fx = "TEAR";
+        } else if (faceId === "LAUGH") {
+          p.open = 0.85;
+          p.lidBottom = 0.60;
+          p.style = "LAUGH";
+          p.catchlight = false;
+        } else if (faceId === "SCARED") {
+          p.open = 1.0;
+          p.height = 30;
+          p.pupilR = 3;
+          p.browY = EYE.BROW_Y - 4;
+          p.fx = "SHAKE";
+        } else if (faceId === "PLAYFUL") {
+          if (panelIdx === 0) {
+            p.open = 0.10;
+          } else {
+            p.open = 0.90;
+            p.lidBottom = 0.25;
+            p.fx = "TONGUE";
+          }
         }
 
-        if (p.style === "NORMAL") {
+        if (p.style !== "CLOCK") {
           if (v === 1) {
             p.width += EYE.WIDE_ADD;
-            p.open = 1.0;
+            if (p.open > 0.15) p.open = 1.0;
           } else if (v === 2) {
             p.height -= EYE.SQUINT_SUB;
             if (p.lidBottom < 0.20) p.lidBottom = 0.20;
@@ -668,8 +745,22 @@
         return p;
       }
 
+      function drawStarPath(ctx, cx, cy, outerR) {
+        const innerR = outerR * 0.45;
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const r = (i % 2 === 0) ? outerR : innerR;
+          const a = (i * Math.PI / 5) - Math.PI / 2;
+          const x = cx + Math.cos(a) * r;
+          const y = cy + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      }
+
       /* One eye, drawn on a 128x64 panel, matching the firmware shapes & easing */
-      function renderEye(ctx, faceId, p, blinkFactor, breathScale, pulseScale) {
+      function renderEye(ctx, panelIdx, faceId, p, blinkFactor, breathScale, pulseScale, nowMs) {
         const fg = faceOf(faceId).accent;
         const bg = "#060911";
         const cx = EYE.CX;
@@ -726,11 +817,37 @@
           return;
         }
 
+        if (p.style === "LAUGH") {
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(cx, cy + 10, p.width, Math.PI * 1.15, Math.PI * 1.85);
+          ctx.stroke();
+          return;
+        }
+
+        if (p.style === "DIZZY") {
+          const rx = p.width;
+          const ry = p.height * breathScale;
+          const rot = (Math.floor(nowMs / 200) % 12) * (Math.PI / 6);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          for (let i = 0; i <= 72; i++) {
+            const t = i / 72;
+            const a = t * 3 * Math.PI * 2 + rot;
+            const x = cx + Math.cos(a) * t * (rx - 2);
+            const y = cy + Math.sin(a) * t * (ry - 2);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+          return;
+        }
+
         const effOpen = clamp(p.open * (1 - blinkFactor), 0.03, 1.0);
         const rx = Math.max(4, p.width);
         const ry = Math.max(2, p.height * effOpen * breathScale);
 
-        if (effOpen <= 0.10) {
+        if (effOpen <= 0.12) {
           ctx.fillRect(cx - rx, cy - 1, rx * 2, 2);
         } else {
           ctx.save();
@@ -743,22 +860,28 @@
           ctx.fillRect(cx - rx - 2, cy - ry - 2, rx * 2 + 4, ry * 2 + 4);
 
           /* Pupil at gaze offset */
-          const px = cx + clamp(p.pupilX, -EYE.MAX_GAZE, EYE.MAX_GAZE);
+          const shakeX = p.fx === "SHAKE" ? (Math.floor(nowMs / 100) % 2 ? 1 : -1) : 0;
+          const px = cx + clamp(p.pupilX + shakeX, -EYE.MAX_GAZE, EYE.MAX_GAZE);
           const py = cy + clamp(p.pupilY, -EYE.MAX_GAZE, EYE.MAX_GAZE);
+          const effPr = p.style === "STARRY" ? (7.5 + 1.5 * Math.sin(2 * Math.PI * (nowMs / 1000) / 1.2)) : p.pupilR;
           ctx.fillStyle = bg;
-          ctx.beginPath();
-          ctx.arc(px, py, p.pupilR, 0, Math.PI * 2);
+          if (p.style === "STARRY") {
+            drawStarPath(ctx, px, py, effPr);
+          } else {
+            ctx.beginPath();
+            ctx.arc(px, py, effPr, 0, Math.PI * 2);
+          }
           ctx.fill();
 
           /* Catchlights */
           if (p.catchlight) {
             ctx.fillStyle = fg;
             ctx.beginPath();
-            ctx.arc(px - p.pupilR * 0.35, py - p.pupilR * 0.35, 2.2, 0, Math.PI * 2);
+            ctx.arc(px - effPr * 0.35, py - effPr * 0.35, 2.2, 0, Math.PI * 2);
             ctx.fill();
             if (p.twoCatchlights) {
               ctx.beginPath();
-              ctx.arc(px + p.pupilR * 0.35, py + p.pupilR * 0.30, 1.5, 0, Math.PI * 2);
+              ctx.arc(px + effPr * 0.35, py + effPr * 0.30, 1.5, 0, Math.PI * 2);
               ctx.fill();
             }
           }
@@ -790,13 +913,55 @@
         }
 
         /* 3 px tilted brow line */
-        if (Math.abs(p.browTilt) > 0.05) {
+        if (Math.abs(p.browTilt) > 0.05 || p.browY < EYE.BROW_Y - 1) {
           const tiltOff = p.browTilt * 8;
           ctx.strokeStyle = fg;
           ctx.lineWidth = 3;
           ctx.beginPath();
           ctx.moveTo(cx - rx, p.browY - tiltOff);
           ctx.lineTo(cx + rx, p.browY + tiltOff);
+          ctx.stroke();
+        }
+
+        /* Special effects */
+        if (p.fx === "BLUSH") {
+          const by = Math.min(58, cy + ry - 2);
+          ctx.strokeStyle = fg;
+          ctx.lineWidth = 2;
+          for (let i = -12; i <= 12; i += 6) {
+            ctx.beginPath();
+            ctx.moveTo(cx + i - 2, by + 2);
+            ctx.lineTo(cx + i + 1, by);
+            ctx.stroke();
+          }
+        } else if (p.fx === "SPARKLE" && (Math.floor(nowMs / 300) % 2 === 0)) {
+          const sx = cx + rx + 4;
+          const sy = cy - ry + 6;
+          ctx.strokeStyle = fg;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy);
+          ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
+          ctx.stroke();
+        } else if (p.fx === "TEAR") {
+          let ty = cy + ry - 4 + tearOffset[panelIdx];
+          const tx = cx + (panelIdx === 0 ? 8 : -8);
+          tearOffset[panelIdx]++;
+          if (ty >= 64) {
+            tearOffset[panelIdx] = 0;
+            ty = cy + ry - 4;
+          }
+          ctx.fillStyle = fg;
+          ctx.fillRect(tx - 1, ty, 3, 5);
+        } else if (p.fx === "TONGUE") {
+          ctx.fillStyle = fg;
+          ctx.beginPath();
+          ctx.roundRect(cx - 5, 52, 10, 8, 3);
+          ctx.fill();
+          ctx.strokeStyle = bg;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, 53); ctx.lineTo(cx, 58);
           ctx.stroke();
         }
       }
@@ -883,10 +1048,11 @@
             c.catchlight = tgt.catchlight;
             c.twoCatchlights = tgt.twoCatchlights;
             c.style = tgt.style;
+            c.fx = tgt.fx;
           }
 
-          const noBlink = (eyeAnim[i].style === "COOL" || eyeAnim[i].style === "CLOCK" || fname === "SLEEPY");
-          renderEye(ctxs[i], fname, eyeAnim[i], noBlink ? 0 : blinkFactor, breathScale, pulseScale);
+          const noBlink = (eyeAnim[i].style === "COOL" || eyeAnim[i].style === "CLOCK" || eyeAnim[i].style === "LAUGH" || eyeAnim[i].style === "DIZZY" || fname === "SLEEPY");
+          renderEye(ctxs[i], i, fname, eyeAnim[i], noBlink ? 0 : blinkFactor, breathScale, pulseScale, now);
         }
       }
 
