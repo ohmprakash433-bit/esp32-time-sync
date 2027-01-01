@@ -377,6 +377,7 @@
       <div class="card-title">Both Eyes</div>
       <div class="face-grid" id="faceGrid"></div>
       <button id="exprBtn" class="btn-expr" type="button">Next Expression</button>
+      <div id="petStatus" style="display:none;margin-top:8px;font-size:0.84rem;font-weight:700;color:var(--accent);text-align:center;">Petting...</div>
     </div>
 
     <div class="card">
@@ -510,6 +511,7 @@
         { value: "EXPRESSIONS", label: "Expressions" },
         { value: "POMODORO", label: "Pomodoro Timer" },
         { value: "FIND_PHONE", label: "Find my phone" },
+        { value: "PET", label: "Pet mode (hold)" },
         { value: "NONE", label: "None" }
       ];
 
@@ -518,6 +520,7 @@
       const bleText = document.getElementById("bleText");
       const faceGrid = document.getElementById("faceGrid");
       const exprBtn = document.getElementById("exprBtn");
+      const petStatus = document.getElementById("petStatus");
       const leftFace = document.getElementById("leftFace");
       const rightFace = document.getElementById("rightFace");
       const leftCanvas = document.getElementById("leftCanvas");
@@ -563,6 +566,12 @@
       const eyeAnim = [null, null];
       const tearOffset = [0, 0];
       let winkCycleStartMs = 0;
+      const PET_FACES = ["HAPPY", "LOVE", "CUTE", "LAUGH"];
+      let isPetMode = false;
+      let petReturning = false;
+      let petReturnAtMs = 0;
+      let petStep = 0;
+      let petStepStartMs = 0;
 
       const leftCtx = leftCanvas.getContext("2d");
       const rightCtx = rightCanvas.getContext("2d");
@@ -648,7 +657,7 @@
       populateTouch(touch1, "PLAY_PAUSE");
       populateTouch(touch2, "PLAY_PAUSE");
       populateTouch(touch3, "NEXT_SONG");
-      populateTouch(touchL, "EXPRESSIONS");
+      populateTouch(touchL, "PET");
 
       updateAccent();
       setVolumeUi(currentVolume);
@@ -1079,7 +1088,9 @@
         const dtMs = clamp(now - lastFrameMs, 10, 250);
         lastFrameMs = now;
 
-        /* Blink state machine: 3-6 s random, 1-in-5 double blink, 60ms close, 100ms open */
+        /* Blink state machine: 3-6 s random (2-3 s in pet mode), 1-in-5 double blink */
+        const blinkMin = isPetMode ? 2000 : 3000;
+        const blinkMax = isPetMode ? 3000 : 6000;
         if (blinkPhase === 0 && now >= nextBlinkMs) {
           blinkPhase = 1;
           blinkStartMs = now;
@@ -1104,15 +1115,22 @@
               doubleBlinkPending = false;
               nextBlinkMs = now + 120;
             } else {
-              nextBlinkMs = now + randRange(3000, 6000);
+              nextBlinkMs = now + randRange(blinkMin, blinkMax);
             }
           } else {
             blinkFactor = 1 - easeInOut(t);
           }
         }
 
-        /* Gaze state machine: 1.5-4 s random target within MAX_GAZE, 40-80 ms tau, +-1 px drift */
-        if (now >= nextGazeMs) {
+        /* Gaze state machine: 1.5-4 s random target, or +-2 px wiggle every 600 ms in pet mode */
+        if (isPetMode) {
+          if (now >= nextGazeMs) {
+            gazeTargetX = Math.round(randRange(-2, 2));
+            gazeTargetY = Math.round(randRange(-2, 2));
+            gazeTauMs = 50;
+            nextGazeMs = now + 600;
+          }
+        } else if (now >= nextGazeMs) {
           gazeTargetX = Math.round(randRange(-EYE.MAX_GAZE, EYE.MAX_GAZE));
           gazeTargetY = Math.round(randRange(-EYE.MAX_GAZE, EYE.MAX_GAZE));
           gazeTauMs = randRange(40, 80);
@@ -1124,7 +1142,19 @@
         const breathScale = 1 + 0.02 * Math.sin(2 * Math.PI * timeSec / 4.0);
         const pulseScale = 1 + 0.05 * Math.sin(2 * Math.PI * timeSec / 1.2);
 
-        const anyWinking = (leftId === "WINK" || rightId === "WINK" || leftId === "PLAYFUL" || rightId === "PLAYFUL");
+        if (petReturning && now >= petReturnAtMs) {
+          petReturning = false;
+        }
+        if (isPetMode && now - petStepStartMs >= 1200) {
+          petStep = (petStep + 1) % PET_FACES.length;
+          petStepStartMs = now;
+        }
+
+        const activeLeft = (isPetMode || petReturning) ? PET_FACES[petStep] : leftId;
+        const activeRight = (isPetMode || petReturning) ? PET_FACES[petStep] : rightId;
+        const activeVariant = (isPetMode || petReturning) ? 0 : variant;
+
+        const anyWinking = (activeLeft === "WINK" || activeRight === "WINK" || activeLeft === "PLAYFUL" || activeRight === "PLAYFUL");
         let winkFactor = 0;
         if (!anyWinking) {
           winkCycleStartMs = 0;
@@ -1140,12 +1170,12 @@
           }
         }
 
-        const ids = [leftId, rightId];
+        const ids = [activeLeft, activeRight];
         const ctxs = [leftCtx, rightCtx];
         for (let i = 0; i < 2; i++) {
           const fname = ids[i];
           const other = ids[1 - i];
-          const tgt = presetForFace(i, fname, variant, other);
+          const tgt = presetForFace(i, fname, activeVariant, other);
           if (fname === "PLAYFUL" || tgt.fx === "CHEEK") {
             tgt.pupilX = clamp(tgt.pupilX + driftX * 0.4, -EYE.MAX_GAZE, EYE.MAX_GAZE);
           } else if (fname !== "SLEEPY" && tgt.style === "NORMAL") {
@@ -1225,6 +1255,23 @@
           Array.from(voiceGrid.children).forEach((btn) => {
             btn.classList.toggle("active", parseInt(btn.dataset.voice, 10) === currentVoice);
           });
+        }
+
+        const petM = text.match(/STATE\b.*\bPET:(ON|OFF)/);
+        if (petM) {
+          const on = (petM[1] === "ON");
+          if (on && !isPetMode) {
+            isPetMode = true;
+            petReturning = false;
+            petStep = 0;
+            petStepStartMs = performance.now();
+            petStatus.style.display = "block";
+          } else if (!on && isPetMode) {
+            isPetMode = false;
+            petReturning = true;
+            petReturnAtMs = performance.now() + 800;
+            petStatus.style.display = "none";
+          }
         }
 
         if (pendingAck && (text.startsWith("OK") || text.startsWith("ERR"))) {
