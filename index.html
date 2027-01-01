@@ -418,7 +418,17 @@
       const ACK_UUID = 0xFFE2;
 
       /* Shared eye coordinates (must match oled_ssd1306.h) */
-      const EYE = { CX: 64, CY: 32, RX: 22, RY: 26, BLINK_W: 30, WIDE_ADD: 4, SQUINT_SUB: 4 };
+      const EYE = {
+        CX: 64,
+        CY: 32,
+        WIDTH: 22,
+        HEIGHT: 26,
+        PUPIL_R: 9,
+        BROW_Y: 12,
+        WIDE_ADD: 4,
+        SQUINT_SUB: 4,
+        MAX_GAZE: 8
+      };
 
       const FACES = [
         { id: "HAPPY", emoji: "😊", label: "Happy", accent: "#facc15" },
@@ -474,7 +484,18 @@
       let writeChar = null;
       let ackChar = null;
       let pendingAck = null;
-      let lastBlink = performance.now();
+
+      /* Animation state matching oled_ssd1306.c */
+      let lastFrameMs = performance.now();
+      let nextBlinkMs = lastFrameMs + 3500;
+      let blinkStartMs = 0;
+      let blinkPhase = 0; /* 0=idle, 1=closing(60ms), 2=opening(100ms) */
+      let doubleBlinkPending = false;
+      let nextGazeMs = lastFrameMs + 1500;
+      let gazeTargetX = 0;
+      let gazeTargetY = 0;
+      let gazeTauMs = 40;
+      const eyeAnim = [null, null];
 
       const leftCtx = leftCanvas.getContext("2d");
       const rightCtx = rightCanvas.getContext("2d");
@@ -565,15 +586,94 @@
       setVolumeUi(currentVolume);
       updateBleUi();
 
-      /* One eye, drawn on a 128x64 panel, matching the firmware shapes */
-      function drawEye(ctx, faceId, v, blink, breathY) {
-        const face = faceOf(faceId);
-        const fg = face.accent;
+      function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+      function smoothExp(cur, tgt, dtMs, tauMs) {
+        if (tauMs <= 0.1) return tgt;
+        return cur + (tgt - cur) * (1 - Math.exp(-dtMs / tauMs));
+      }
+      function easeInOut(t) {
+        const c = clamp(t, 0, 1);
+        return c * c * (3 - 2 * c);
+      }
+      function randRange(lo, hi) { return lo + Math.random() * (hi - lo); }
+
+      function presetForFace(panelIdx, faceId, v, otherFaceId) {
+        const p = {
+          open: 0.85,
+          width: EYE.WIDTH,
+          height: EYE.HEIGHT,
+          lidTop: 0,
+          lidBottom: 0,
+          lidTilt: 0,
+          browTilt: 0,
+          browY: EYE.BROW_Y,
+          pupilR: EYE.PUPIL_R,
+          pupilX: 0,
+          pupilY: 0,
+          catchlight: true,
+          twoCatchlights: false,
+          style: "NORMAL"
+        };
+        if (faceId === "HAPPY") {
+          p.open = 0.85;
+          p.lidBottom = 0.35;
+          p.pupilR = EYE.PUPIL_R;
+        } else if (faceId === "CUTE") {
+          p.open = 1.0;
+          p.height = 30;
+          p.pupilR = 11;
+          p.twoCatchlights = true;
+        } else if (faceId === "WINK") {
+          if (panelIdx === 1 && otherFaceId === "WINK") {
+            p.open = 0.90;
+            p.lidBottom = 0.20;
+            p.pupilR = EYE.PUPIL_R;
+          } else {
+            p.open = 0.08;
+            p.lidBottom = 0.50;
+          }
+        } else if (faceId === "LOVE") {
+          p.open = 1.0;
+          p.style = "LOVE";
+          p.catchlight = false;
+        } else if (faceId === "COOL") {
+          p.open = 0.85;
+          p.lidTop = 0.20;
+          p.style = "COOL";
+          p.catchlight = true;
+        } else if (faceId === "SLEEPY") {
+          p.open = 0.45;
+          p.lidTop = 0.45;
+          p.pupilY = 3;
+        } else if (faceId === "ANGRY") {
+          p.open = 0.70;
+          p.lidTop = 0.25;
+          p.lidTilt = panelIdx === 0 ? 0.6 : -0.6;
+          p.browTilt = panelIdx === 0 ? 0.6 : -0.6;
+          p.pupilR = 8;
+        } else if (faceId === "CLOCK") {
+          p.style = "CLOCK";
+          p.catchlight = false;
+        }
+
+        if (p.style === "NORMAL") {
+          if (v === 1) {
+            p.width += EYE.WIDE_ADD;
+            p.open = 1.0;
+          } else if (v === 2) {
+            p.height -= EYE.SQUINT_SUB;
+            if (p.lidBottom < 0.20) p.lidBottom = 0.20;
+          }
+        }
+        return p;
+      }
+
+      /* One eye, drawn on a 128x64 panel, matching the firmware shapes & easing */
+      function renderEye(ctx, faceId, p, blinkFactor, breathScale, pulseScale) {
+        const fg = faceOf(faceId).accent;
         const bg = "#060911";
         const cx = EYE.CX;
-        const cy = EYE.CY + breathY;
-        const wide = v === 1 ? EYE.WIDE_ADD : 0;
-        const squint = v === 2 ? EYE.SQUINT_SUB : 0;
+        const cy = EYE.CY;
 
         ctx.fillStyle = bg;
         ctx.fillRect(0, 0, 128, 64);
@@ -581,99 +681,213 @@
         ctx.strokeStyle = fg;
         ctx.lineCap = "round";
 
-        if (faceId === "CLOCK") {
+        if (p.style === "CLOCK") {
           const d = new Date();
           const hh = String(d.getHours()).padStart(2, "0");
           const mm = String(d.getMinutes()).padStart(2, "0");
+          const sep = (d.getSeconds() % 2 === 0) ? ":" : " ";
           ctx.font = "bold 26px monospace";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(hh + ":" + mm, 64, 32);
+          ctx.fillText(hh + sep + mm, 64, 32);
           return;
         }
 
-        if (blink && faceId !== "COOL" && faceId !== "SLEEPY") {
-          ctx.fillRect(cx - EYE.BLINK_W / 2, cy, EYE.BLINK_W, 2);
+        if (p.style === "LOVE") {
+          const s = pulseScale;
+          if (blinkFactor > 0.75) {
+            ctx.fillRect(cx - p.width, cy - 1, p.width * 2, 2);
+            return;
+          }
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(s, s * breathScale);
+          ctx.beginPath();
+          ctx.moveTo(0, 18);
+          ctx.bezierCurveTo(-34, -2, -20, -30, 0, -12);
+          ctx.bezierCurveTo(20, -30, 34, -2, 0, 18);
+          ctx.fill();
+          ctx.restore();
           return;
         }
 
-        switch (faceId) {
-          case "HAPPY":
-            ctx.lineWidth = 5;
-            ctx.beginPath();
-            ctx.arc(cx, cy + 10, 20, Math.PI * 1.15, Math.PI * 1.85);
-            ctx.stroke();
-            break;
+        if (p.style === "COOL") {
+          const rx = p.width + 8;
+          const ry = Math.max(6, p.height * p.open * breathScale * (1 - p.lidTop) * 0.55);
+          ctx.beginPath();
+          ctx.roundRect(cx - rx, cy - ry, rx * 2, ry * 2, 5);
+          ctx.fill();
+          ctx.strokeStyle = bg;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx - rx + 8, cy - ry + 6);
+          ctx.lineTo(cx - 2, cy - ry + 6);
+          ctx.stroke();
+          return;
+        }
 
-          case "CUTE":
+        const effOpen = clamp(p.open * (1 - blinkFactor), 0.03, 1.0);
+        const rx = Math.max(4, p.width);
+        const ry = Math.max(2, p.height * effOpen * breathScale);
+
+        if (effOpen <= 0.10) {
+          ctx.fillRect(cx - rx, cy - 1, rx * 2, 2);
+        } else {
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.clip();
+
+          /* Eye sclera */
+          ctx.fillStyle = fg;
+          ctx.fillRect(cx - rx - 2, cy - ry - 2, rx * 2 + 4, ry * 2 + 4);
+
+          /* Pupil at gaze offset */
+          const px = cx + clamp(p.pupilX, -EYE.MAX_GAZE, EYE.MAX_GAZE);
+          const py = cy + clamp(p.pupilY, -EYE.MAX_GAZE, EYE.MAX_GAZE);
+          ctx.fillStyle = bg;
+          ctx.beginPath();
+          ctx.arc(px, py, p.pupilR, 0, Math.PI * 2);
+          ctx.fill();
+
+          /* Catchlights */
+          if (p.catchlight) {
+            ctx.fillStyle = fg;
             ctx.beginPath();
-            ctx.ellipse(cx, cy, EYE.RX + wide, EYE.RY - squint, 0, 0, Math.PI * 2);
+            ctx.arc(px - p.pupilR * 0.35, py - p.pupilR * 0.35, 2.2, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = bg;
-            ctx.beginPath(); ctx.arc(cx - 7, cy - 9, 4, 0, Math.PI * 2); ctx.fill();
-            ctx.beginPath(); ctx.arc(cx + 6, cy - 2, 2, 0, Math.PI * 2); ctx.fill();
-            break;
+            if (p.twoCatchlights) {
+              ctx.beginPath();
+              ctx.arc(px + p.pupilR * 0.35, py + p.pupilR * 0.30, 1.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
 
-          case "WINK":
-            ctx.lineWidth = 5;
+          /* Upper and lower tilted lids */
+          const topY = (cy - ry) + (2 * ry) * clamp(p.lidTop, 0, 0.9);
+          const botY = (cy + ry) - (2 * ry) * clamp(p.lidBottom, 0, 0.9);
+          const tiltPx = p.lidTilt * ry * 0.45;
+          ctx.fillStyle = bg;
+          if (p.lidTop > 0.01 || Math.abs(p.lidTilt) > 0.05) {
             ctx.beginPath();
-            ctx.arc(cx, cy + 4, 18, Math.PI * 1.2, Math.PI * 1.8);
-            ctx.stroke();
-            break;
-
-          case "LOVE":
-            ctx.beginPath();
-            ctx.moveTo(cx, cy + 18);
-            ctx.bezierCurveTo(cx - 34, cy - 2, cx - 20, cy - 30, cx, cy - 12);
-            ctx.bezierCurveTo(cx + 20, cy - 30, cx + 34, cy - 2, cx, cy + 18);
+            ctx.moveTo(cx - rx - 2, cy - ry - 4);
+            ctx.lineTo(cx + rx + 2, cy - ry - 4);
+            ctx.lineTo(cx + rx + 2, topY + tiltPx);
+            ctx.lineTo(cx - rx - 2, topY - tiltPx);
+            ctx.closePath();
             ctx.fill();
-            break;
-
-          case "COOL":
+          }
+          if (p.lidBottom > 0.01) {
             ctx.beginPath();
-            ctx.roundRect(cx - 30 - wide, cy - 11 + squint / 2, 60 + wide * 2, 22 - squint, 6);
+            ctx.moveTo(cx - rx - 2, botY + tiltPx * 0.4);
+            ctx.lineTo(cx + rx + 2, botY - tiltPx * 0.4);
+            ctx.lineTo(cx + rx + 2, cy + ry + 4);
+            ctx.lineTo(cx - rx - 2, cy + ry + 4);
+            ctx.closePath();
             ctx.fill();
-            ctx.strokeStyle = bg;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(cx - 22, cy - 6);
-            ctx.lineTo(cx - 8, cy - 6);
-            ctx.stroke();
-            break;
+          }
+          ctx.restore();
+        }
 
-          case "SLEEPY":
-            ctx.beginPath();
-            ctx.ellipse(cx, cy, EYE.RX + wide, EYE.RY - 6 - squint, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = bg;
-            ctx.fillRect(cx - 30, cy - 30, 60, 30);
-            break;
-
-          case "ANGRY":
-            ctx.beginPath();
-            ctx.ellipse(cx, cy + 2, EYE.RX - 2 + wide, EYE.RY - 14 - squint, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.lineWidth = 4;
-            ctx.beginPath();
-            ctx.moveTo(cx - 26, cy - 16);
-            ctx.lineTo(cx + 14, cy - 8);
-            ctx.stroke();
-            break;
+        /* 3 px tilted brow line */
+        if (Math.abs(p.browTilt) > 0.05) {
+          const tiltOff = p.browTilt * 8;
+          ctx.strokeStyle = fg;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(cx - rx, p.browY - tiltOff);
+          ctx.lineTo(cx + rx, p.browY + tiltOff);
+          ctx.stroke();
         }
       }
 
       function drawPanels() {
         const now = performance.now();
-        const noBlink = (leftId === "CLOCK" || leftId === "COOL" || leftId === "SLEEPY");
-        let blink = false;
-        if (!noBlink) {
-          const dt = now - lastBlink;
-          if (dt >= 2600 && dt < 2750) blink = true;
-          else if (dt >= 2750) lastBlink = now;
+        const dtMs = clamp(now - lastFrameMs, 10, 250);
+        lastFrameMs = now;
+
+        /* Blink state machine: 3-6 s random, 1-in-5 double blink, 60ms close, 100ms open */
+        if (blinkPhase === 0 && now >= nextBlinkMs) {
+          blinkPhase = 1;
+          blinkStartMs = now;
+          if (!doubleBlinkPending && Math.random() < 0.2) doubleBlinkPending = true;
         }
-        const breathY = (Math.floor(now / 2000) % 2) ? 1 : 0;
-        drawEye(leftCtx, leftId, variant, blink, breathY);
-        drawEye(rightCtx, rightId, variant, blink, breathY);
+        let blinkFactor = 0;
+        if (blinkPhase === 1) {
+          const t = (now - blinkStartMs) / 60;
+          if (t >= 1) {
+            blinkPhase = 2;
+            blinkStartMs = now;
+            blinkFactor = 1;
+          } else {
+            blinkFactor = easeInOut(t);
+          }
+        } else if (blinkPhase === 2) {
+          const t = (now - blinkStartMs) / 100;
+          if (t >= 1) {
+            blinkPhase = 0;
+            blinkFactor = 0;
+            if (doubleBlinkPending) {
+              doubleBlinkPending = false;
+              nextBlinkMs = now + 120;
+            } else {
+              nextBlinkMs = now + randRange(3000, 6000);
+            }
+          } else {
+            blinkFactor = 1 - easeInOut(t);
+          }
+        }
+
+        /* Gaze state machine: 1.5-4 s random target within MAX_GAZE, 40-80 ms tau, +-1 px drift */
+        if (now >= nextGazeMs) {
+          gazeTargetX = Math.round(randRange(-EYE.MAX_GAZE, EYE.MAX_GAZE));
+          gazeTargetY = Math.round(randRange(-EYE.MAX_GAZE, EYE.MAX_GAZE));
+          gazeTauMs = randRange(40, 80);
+          nextGazeMs = now + randRange(1500, 4000);
+        }
+        const timeSec = now / 1000;
+        const driftX = Math.sin(timeSec * 1.1);
+        const driftY = Math.cos(timeSec * 0.85);
+        const breathScale = 1 + 0.02 * Math.sin(2 * Math.PI * timeSec / 4.0);
+        const pulseScale = 1 + 0.05 * Math.sin(2 * Math.PI * timeSec / 1.2);
+
+        const ids = [leftId, rightId];
+        const ctxs = [leftCtx, rightCtx];
+        for (let i = 0; i < 2; i++) {
+          const fname = ids[i];
+          const other = ids[1 - i];
+          const tgt = presetForFace(i, fname, variant, other);
+          if (fname !== "SLEEPY" && tgt.style === "NORMAL") {
+            tgt.pupilX = clamp(gazeTargetX + driftX + (i === 1 ? -1 : 0), -EYE.MAX_GAZE, EYE.MAX_GAZE);
+            tgt.pupilY = clamp(gazeTargetY + driftY, -EYE.MAX_GAZE, EYE.MAX_GAZE);
+          } else if (fname === "SLEEPY") {
+            tgt.pupilX = clamp(gazeTargetX * 0.4 + (i === 1 ? -1 : 0), -EYE.MAX_GAZE, EYE.MAX_GAZE);
+          }
+
+          if (!eyeAnim[i]) {
+            eyeAnim[i] = Object.assign({}, tgt);
+          } else {
+            const c = eyeAnim[i];
+            const tauExpr = 90;
+            c.open = smoothExp(c.open, tgt.open, dtMs, tauExpr);
+            c.width = smoothExp(c.width, tgt.width, dtMs, tauExpr);
+            c.height = smoothExp(c.height, tgt.height, dtMs, tauExpr);
+            c.lidTop = smoothExp(c.lidTop, tgt.lidTop, dtMs, tauExpr);
+            c.lidBottom = smoothExp(c.lidBottom, tgt.lidBottom, dtMs, tauExpr);
+            c.lidTilt = smoothExp(c.lidTilt, tgt.lidTilt, dtMs, tauExpr);
+            c.browTilt = smoothExp(c.browTilt, tgt.browTilt, dtMs, tauExpr);
+            c.browY = smoothExp(c.browY, tgt.browY, dtMs, tauExpr);
+            c.pupilR = smoothExp(c.pupilR, tgt.pupilR, dtMs, tauExpr);
+            c.pupilX = smoothExp(c.pupilX, tgt.pupilX, dtMs, gazeTauMs);
+            c.pupilY = smoothExp(c.pupilY, tgt.pupilY, dtMs, gazeTauMs);
+            c.catchlight = tgt.catchlight;
+            c.twoCatchlights = tgt.twoCatchlights;
+            c.style = tgt.style;
+          }
+
+          const noBlink = (eyeAnim[i].style === "COOL" || eyeAnim[i].style === "CLOCK" || fname === "SLEEPY");
+          renderEye(ctxs[i], fname, eyeAnim[i], noBlink ? 0 : blinkFactor, breathScale, pulseScale);
+        }
       }
 
       /* Replies from 0xFFE2 */
@@ -867,8 +1081,8 @@
         }
       });
 
-      /* Animate the preview at 5 fps */
-      setInterval(drawPanels, 200);
+      /* Animate the preview at 10 fps */
+      setInterval(drawPanels, 100);
       drawPanels();
     })();
   </script>
