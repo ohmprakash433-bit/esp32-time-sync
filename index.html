@@ -128,6 +128,26 @@
       background: #0ea5e9;
     }
 
+    .voice-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .voice-btn {
+      min-height: 46px;
+      padding: 8px 6px;
+      font-size: 0.82rem;
+      background: rgba(30, 41, 59, 0.85);
+      border: 2px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .voice-btn.active {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 20%, #1e293b);
+    }
+
     .panels {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -388,11 +408,25 @@
     </div>
 
     <div class="card">
-      <div class="card-title">Tap Beep</div>
-      <div class="switch-row">
+      <div class="card-title">Tap Beep &amp; Voice</div>
+      <div class="switch-row" style="margin-bottom: 10px;">
         <label for="beepToggle">Beep on each tap</label>
         <input id="beepToggle" type="checkbox" checked disabled>
       </div>
+      <div class="switch-row">
+        <label for="speakToggle">Speak actions</label>
+        <input id="speakToggle" type="checkbox" checked disabled>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Voice</div>
+      <div class="voice-grid" id="voiceGrid">
+        <button type="button" class="voice-btn active" data-voice="1">Voice 1 (Lessac)</button>
+        <button type="button" class="voice-btn" data-voice="2">Voice 2 (Amy)</button>
+        <button type="button" class="voice-btn" data-voice="3">Voice 3 (Ryan)</button>
+      </div>
+      <button id="testVoiceBtn" type="button" style="width:100%;">Test voice</button>
     </div>
 
     <div class="card">
@@ -493,6 +527,9 @@
       const volSlider = document.getElementById("volSlider");
       const volValue = document.getElementById("volValue");
       const beepToggle = document.getElementById("beepToggle");
+      const speakToggle = document.getElementById("speakToggle");
+      const voiceGrid = document.getElementById("voiceGrid");
+      const testVoiceBtn = document.getElementById("testVoiceBtn");
       const touch1 = document.getElementById("touch1");
       const touch2 = document.getElementById("touch2");
       const touch3 = document.getElementById("touch3");
@@ -506,6 +543,7 @@
       let rightId = "HAPPY";
       let variant = 0;
       let currentVolume = 60;
+      let currentVoice = 1;
       let isConnected = false;
       let bleDevice = null;
       let writeChar = null;
@@ -552,6 +590,7 @@
         bleText.textContent = isConnected ? "Connected to ESP32S3-Clock" : "Disconnected";
         connectBtn.textContent = isConnected ? "Disconnect" : "Connect BLE";
         beepToggle.disabled = !isConnected;
+        speakToggle.disabled = !isConnected;
         volUpBtn.disabled = !isConnected;
         volDownBtn.disabled = !isConnected;
         volSlider.disabled = !isConnected;
@@ -567,7 +606,7 @@
         btn.dataset.face = f.id;
         btn.title = f.label;
         btn.style.setProperty("--btn-accent", f.accent);
-        btn.innerHTML = '<span class="emoji">' + f.emoji + '</span><span>' + f.label + '</span>';
+        btn.innerHTML = '<span class="emoji">' + f.emoji + '</span><span>' + f.label + ' <span style="font-size:0.75rem;opacity:0.8;">🔊</span></span>';
         btn.addEventListener("click", async function () {
           leftId = f.id;
           rightId = f.id;
@@ -1177,6 +1216,17 @@
         const beep = text.match(/STATE\b.*\bBEEP:(ON|OFF)/);
         if (beep) beepToggle.checked = (beep[1] === "ON");
 
+        const speak = text.match(/(?:STATE|OK)\b.*\bSPEAK:(ON|OFF)/);
+        if (speak) speakToggle.checked = (speak[1] === "ON");
+
+        const voiceM = text.match(/(?:STATE|OK)\b.*\bVOICE:(\d+)/);
+        if (voiceM) {
+          currentVoice = parseInt(voiceM[1], 10);
+          Array.from(voiceGrid.children).forEach((btn) => {
+            btn.classList.toggle("active", parseInt(btn.dataset.voice, 10) === currentVoice);
+          });
+        }
+
         if (pendingAck && (text.startsWith("OK") || text.startsWith("ERR"))) {
           const resolver = pendingAck;
           pendingAck = null;
@@ -1296,6 +1346,37 @@
           beepToggle.checked = !wantOn;
           setLog("Error: " + err.message);
         }
+      });
+
+      speakToggle.addEventListener("change", async function () {
+        const wantOn = speakToggle.checked;
+        if (!isConnected) {
+          speakToggle.checked = !wantOn;
+          setLog("Not connected. Tap Connect BLE first.");
+          return;
+        }
+        try {
+          await sendAndWaitAck(wantOn ? "SPEAK:ON" : "SPEAK:OFF");
+          setLog("Done: " + (wantOn ? "SPEAK:ON" : "SPEAK:OFF"));
+        } catch (err) {
+          speakToggle.checked = !wantOn;
+          setLog("Error: " + err.message);
+        }
+      });
+
+      Array.from(voiceGrid.children).forEach(function (btn) {
+        btn.addEventListener("click", async function () {
+          const v = parseInt(btn.dataset.voice, 10);
+          currentVoice = v;
+          Array.from(voiceGrid.children).forEach((b) => {
+            b.classList.toggle("active", parseInt(b.dataset.voice, 10) === currentVoice);
+          });
+          await runCommand("VOICE:" + v);
+        });
+      });
+
+      testVoiceBtn.addEventListener("click", function () {
+        runCommand("PLAY:PLAYING");
       });
 
       syncBtn.addEventListener("click", async function () {
