@@ -128,6 +128,46 @@
       background: #0ea5e9;
     }
 
+    .panels {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .panel-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #cbd5e1;
+    }
+
+    .panel-addr {
+      font-size: 0.7rem;
+      color: #94a3b8;
+    }
+
+    canvas {
+      width: 256px;
+      max-width: 100%;
+      height: auto;
+      aspect-ratio: 2 / 1;
+      image-rendering: pixelated;
+      border-radius: 10px;
+      background: #060911;
+      border: 2px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 25%, transparent);
+    }
+
+    canvas.dim {
+      opacity: 0.55;
+    }
+
     .face-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
@@ -141,7 +181,6 @@
     }
 
     .face-btn {
-      position: relative;
       min-height: 78px;
       display: flex;
       flex-direction: column;
@@ -154,23 +193,6 @@
       color: #f8fafc;
       font-size: 0.82rem;
       font-weight: 600;
-    }
-
-    .face-btn .sound-ind {
-      position: absolute;
-      top: 6px;
-      right: 7px;
-      font-size: 0.72rem;
-      line-height: 1;
-      opacity: 0;
-      transform: scale(0.7);
-      transition: opacity 0.15s ease, transform 0.2s ease;
-      pointer-events: none;
-    }
-
-    .face-btn.playing .sound-ind {
-      opacity: 1;
-      transform: scale(1.15);
     }
 
     .face-btn .emoji {
@@ -210,6 +232,12 @@
       background: #1e293b;
       color: #f8fafc;
       font-size: 0.9rem;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
     }
 
     .action-row {
@@ -253,26 +281,6 @@
       height: 36px;
     }
 
-    .log-box {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.8rem;
-      line-height: 1.5;
-      color: #cbd5e1;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .log-box span {
-      color: #94a3b8;
-    }
-
-    .hint {
-      font-size: 0.78rem;
-      color: #94a3b8;
-      line-height: 1.4;
-    }
-
     .switch-row {
       display: flex;
       align-items: center;
@@ -295,6 +303,20 @@
       opacity: 0.5;
       cursor: not-allowed;
     }
+
+    .log-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      color: #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .log-box span {
+      color: #94a3b8;
+    }
   </style>
 </head>
 
@@ -303,7 +325,7 @@
     <header>
       <div>
         <h1>DeskBuddy Studio</h1>
-        <div class="subtitle">Choose the face shown on the OLED</div>
+        <div class="subtitle">Two OLED eyes: set each eye on its own</div>
       </div>
       <button id="connectBtn" type="button">Connect BLE</button>
     </header>
@@ -313,12 +335,39 @@
     </div>
 
     <div class="card">
-      <div class="card-title">Faces</div>
+      <div class="card-title">Eye Preview</div>
+      <div class="panels">
+        <div class="panel">
+          <div class="panel-label">Left eye</div>
+          <div class="panel-addr">OLED at 0x3C</div>
+          <canvas id="leftCanvas" width="128" height="64"></canvas>
+        </div>
+        <div class="panel">
+          <div class="panel-label">Right eye</div>
+          <div class="panel-addr">OLED at 0x3D</div>
+          <canvas id="rightCanvas" width="128" height="64"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Both Eyes</div>
       <div class="face-grid" id="faceGrid"></div>
       <button id="exprBtn" class="btn-expr" type="button">Next Expression</button>
-      <p class="hint" style="margin-top:10px;">The full face is drawn on the OLED. Tap a face to show it on the device,
-        or long-press to preview its sound.
-      </p>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Each Eye</div>
+      <div class="two-col">
+        <div class="row">
+          <label for="leftFace">Left eye</label>
+          <select id="leftFace"></select>
+        </div>
+        <div class="row">
+          <label for="rightFace">Right eye</label>
+          <select id="rightFace"></select>
+        </div>
+      </div>
     </div>
 
     <div class="card">
@@ -345,24 +394,10 @@
 
     <div class="card">
       <div class="card-title">Touch Actions</div>
-      <div class="row">
-        <label for="touch1">Single Tap</label>
-        <select id="touch1"></select>
-      </div>
-      <div class="row">
-        <label for="touch2">Double Tap</label>
-        <select id="touch2"></select>
-      </div>
-      <div class="row">
-        <label for="touch3">Triple Tap</label>
-        <select id="touch3"></select>
-      </div>
-      <div class="row">
-        <label for="touchL">Long Press (1 s)</label>
-        <select id="touchL"></select>
-      </div>
-      <p class="hint" style="margin-top:10px;">A tap plays the current face's sound. Double tap plays it twice, triple
-        tap three times, and long press plays a chime then runs the action.</p>
+      <div class="row"><label for="touch1">Single Tap</label><select id="touch1"></select></div>
+      <div class="row"><label for="touch2">Double Tap</label><select id="touch2"></select></div>
+      <div class="row"><label for="touch3">Triple Tap</label><select id="touch3"></select></div>
+      <div class="row"><label for="touchL">Long Press (1 s)</label><select id="touchL"></select></div>
     </div>
 
     <div class="action-row">
@@ -382,6 +417,9 @@
       const WRITE_UUID = 0xFFE1;
       const ACK_UUID = 0xFFE2;
 
+      /* Shared eye coordinates (must match oled_ssd1306.h) */
+      const EYE = { CX: 64, CY: 32, RX: 22, RY: 26, BLINK_W: 30, WIDE_ADD: 4, SQUINT_SUB: 4 };
+
       const FACES = [
         { id: "HAPPY", emoji: "😊", label: "Happy", accent: "#facc15" },
         { id: "CUTE", emoji: "🥰", label: "Cute", accent: "#f472b6" },
@@ -394,16 +432,13 @@
       ];
 
       const TOUCH_ACTIONS = [
-        { value: "WAKE", label: "Wake / Listening" },
         { value: "PLAY_PAUSE", label: "Music: Play / Pause" },
         { value: "NEXT_SONG", label: "Music: Next Song" },
         { value: "PREV_SONG", label: "Music: Previous Song" },
         { value: "CYCLE_FACE", label: "Cycle Face" },
         { value: "EXPRESSIONS", label: "Expressions" },
         { value: "POMODORO", label: "Pomodoro Timer" },
-        { value: "MIC_MUTE", label: "Microphone Mute" },
         { value: "FIND_PHONE", label: "Find my phone" },
-        { value: "FACE_SOUND", label: "Face Sound" },
         { value: "NONE", label: "None" }
       ];
 
@@ -412,38 +447,48 @@
       const bleText = document.getElementById("bleText");
       const faceGrid = document.getElementById("faceGrid");
       const exprBtn = document.getElementById("exprBtn");
+      const leftFace = document.getElementById("leftFace");
+      const rightFace = document.getElementById("rightFace");
+      const leftCanvas = document.getElementById("leftCanvas");
+      const rightCanvas = document.getElementById("rightCanvas");
       const volUpBtn = document.getElementById("volUpBtn");
       const volDownBtn = document.getElementById("volDownBtn");
       const volSlider = document.getElementById("volSlider");
       const volValue = document.getElementById("volValue");
+      const beepToggle = document.getElementById("beepToggle");
       const touch1 = document.getElementById("touch1");
       const touch2 = document.getElementById("touch2");
       const touch3 = document.getElementById("touch3");
       const touchL = document.getElementById("touchL");
-      const beepToggle = document.getElementById("beepToggle");
       const syncBtn = document.getElementById("syncBtn");
       const saveBtn = document.getElementById("saveBtn");
       const logLine = document.getElementById("logLine");
       const lastReply = document.getElementById("lastReply");
 
-      let currentFace = "HAPPY";
+      let leftId = "HAPPY";
+      let rightId = "HAPPY";
+      let variant = 0;
       let currentVolume = 60;
       let isConnected = false;
       let bleDevice = null;
       let writeChar = null;
       let ackChar = null;
       let pendingAck = null;
+      let lastBlink = performance.now();
 
-      function setLog(msg) {
-        logLine.textContent = msg;
-      }
+      const leftCtx = leftCanvas.getContext("2d");
+      const rightCtx = rightCanvas.getContext("2d");
+
+      function faceOf(id) { return FACES.find((f) => f.id === id) || FACES[0]; }
+      function setLog(msg) { logLine.textContent = msg; }
 
       function updateAccent() {
-        const f = FACES.find((x) => x.id === currentFace) || FACES[0];
-        document.documentElement.style.setProperty("--accent", f.accent);
+        document.documentElement.style.setProperty("--accent", faceOf(leftId).accent);
         Array.from(faceGrid.children).forEach((btn) => {
-          btn.classList.toggle("active", btn.dataset.face === currentFace);
+          btn.classList.toggle("active", btn.dataset.face === leftId && leftId === rightId);
         });
+        leftFace.value = leftId;
+        rightFace.value = rightId;
       }
 
       function setVolumeUi(v) {
@@ -460,65 +505,46 @@
         volUpBtn.disabled = !isConnected;
         volDownBtn.disabled = !isConnected;
         volSlider.disabled = !isConnected;
+        leftCanvas.classList.toggle("dim", !isConnected);
+        rightCanvas.classList.toggle("dim", !isConnected);
       }
 
-      function flashSound(btn) {
-        btn.classList.add("playing");
-        clearTimeout(btn._sndTimer);
-        btn._sndTimer = setTimeout(function () {
-          btn.classList.remove("playing");
-        }, 800);
-      }
-
-      /* Face buttons */
+      /* Build the face buttons and the per-eye dropdowns */
       FACES.forEach(function (f) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "face-btn";
         btn.dataset.face = f.id;
-        btn.title = f.label + " (tap to select, hold to preview sound)";
+        btn.title = f.label;
         btn.style.setProperty("--btn-accent", f.accent);
-        btn.innerHTML = '<span class="sound-ind" aria-hidden="true">🔊</span><span class="emoji">' + f.emoji + '</span><span>' + f.label + '</span>';
-
-        let holdTimer = null;
-        let longPressFired = false;
-
-        btn.addEventListener("pointerdown", function () {
-          longPressFired = false;
-          clearTimeout(holdTimer);
-          holdTimer = setTimeout(async function () {
-            longPressFired = true;
-            if (!isConnected) {
-              setLog("Not connected. Tap Connect BLE first.");
-              return;
-            }
-            flashSound(btn);
-            await runCommand("PREVIEW:" + f.id);
-          }, 550);
-        });
-
-        function cancelHold() {
-          clearTimeout(holdTimer);
-        }
-        btn.addEventListener("pointerup", cancelHold);
-        btn.addEventListener("pointerleave", cancelHold);
-        btn.addEventListener("pointercancel", cancelHold);
-
+        btn.innerHTML = '<span class="emoji">' + f.emoji + '</span><span>' + f.label + '</span>';
         btn.addEventListener("click", async function () {
-          if (longPressFired) {
-            longPressFired = false;
-            return;
-          }
-          currentFace = f.id;
+          leftId = f.id;
+          rightId = f.id;
+          variant = 0;
           updateAccent();
-          if (!isConnected) {
-            setLog("Not connected. Tap Connect BLE first.");
-            return;
-          }
-          flashSound(btn);
           await runCommand("FACE:" + f.id);
         });
         faceGrid.appendChild(btn);
+
+        [leftFace, rightFace].forEach(function (sel) {
+          const opt = document.createElement("option");
+          opt.value = f.id;
+          opt.textContent = f.emoji + " " + f.label;
+          sel.appendChild(opt);
+        });
+      });
+
+      leftFace.addEventListener("change", async function () {
+        leftId = leftFace.value;
+        updateAccent();
+        await runCommand("EYE:L:" + leftId);
+      });
+
+      rightFace.addEventListener("change", async function () {
+        rightId = rightFace.value;
+        updateAccent();
+        await runCommand("EYE:R:" + rightId);
       });
 
       function populateTouch(el, def) {
@@ -530,44 +556,154 @@
           el.appendChild(opt);
         });
       }
-
-      populateTouch(touch1, "NONE");
+      populateTouch(touch1, "PLAY_PAUSE");
       populateTouch(touch2, "PLAY_PAUSE");
       populateTouch(touch3, "NEXT_SONG");
       populateTouch(touchL, "EXPRESSIONS");
+
       updateAccent();
       setVolumeUi(currentVolume);
       updateBleUi();
+
+      /* One eye, drawn on a 128x64 panel, matching the firmware shapes */
+      function drawEye(ctx, faceId, v, blink, breathY) {
+        const face = faceOf(faceId);
+        const fg = face.accent;
+        const bg = "#060911";
+        const cx = EYE.CX;
+        const cy = EYE.CY + breathY;
+        const wide = v === 1 ? EYE.WIDE_ADD : 0;
+        const squint = v === 2 ? EYE.SQUINT_SUB : 0;
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, 128, 64);
+        ctx.fillStyle = fg;
+        ctx.strokeStyle = fg;
+        ctx.lineCap = "round";
+
+        if (faceId === "CLOCK") {
+          const d = new Date();
+          const hh = String(d.getHours()).padStart(2, "0");
+          const mm = String(d.getMinutes()).padStart(2, "0");
+          ctx.font = "bold 26px monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(hh + ":" + mm, 64, 32);
+          return;
+        }
+
+        if (blink && faceId !== "COOL" && faceId !== "SLEEPY") {
+          ctx.fillRect(cx - EYE.BLINK_W / 2, cy, EYE.BLINK_W, 2);
+          return;
+        }
+
+        switch (faceId) {
+          case "HAPPY":
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.arc(cx, cy + 10, 20, Math.PI * 1.15, Math.PI * 1.85);
+            ctx.stroke();
+            break;
+
+          case "CUTE":
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, EYE.RX + wide, EYE.RY - squint, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = bg;
+            ctx.beginPath(); ctx.arc(cx - 7, cy - 9, 4, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(cx + 6, cy - 2, 2, 0, Math.PI * 2); ctx.fill();
+            break;
+
+          case "WINK":
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.arc(cx, cy + 4, 18, Math.PI * 1.2, Math.PI * 1.8);
+            ctx.stroke();
+            break;
+
+          case "LOVE":
+            ctx.beginPath();
+            ctx.moveTo(cx, cy + 18);
+            ctx.bezierCurveTo(cx - 34, cy - 2, cx - 20, cy - 30, cx, cy - 12);
+            ctx.bezierCurveTo(cx + 20, cy - 30, cx + 34, cy - 2, cx, cy + 18);
+            ctx.fill();
+            break;
+
+          case "COOL":
+            ctx.beginPath();
+            ctx.roundRect(cx - 30 - wide, cy - 11 + squint / 2, 60 + wide * 2, 22 - squint, 6);
+            ctx.fill();
+            ctx.strokeStyle = bg;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(cx - 22, cy - 6);
+            ctx.lineTo(cx - 8, cy - 6);
+            ctx.stroke();
+            break;
+
+          case "SLEEPY":
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, EYE.RX + wide, EYE.RY - 6 - squint, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = bg;
+            ctx.fillRect(cx - 30, cy - 30, 60, 30);
+            break;
+
+          case "ANGRY":
+            ctx.beginPath();
+            ctx.ellipse(cx, cy + 2, EYE.RX - 2 + wide, EYE.RY - 14 - squint, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(cx - 26, cy - 16);
+            ctx.lineTo(cx + 14, cy - 8);
+            ctx.stroke();
+            break;
+        }
+      }
+
+      function drawPanels() {
+        const now = performance.now();
+        const noBlink = (leftId === "CLOCK" || leftId === "COOL" || leftId === "SLEEPY");
+        let blink = false;
+        if (!noBlink) {
+          const dt = now - lastBlink;
+          if (dt >= 2600 && dt < 2750) blink = true;
+          else if (dt >= 2750) lastBlink = now;
+        }
+        const breathY = (Math.floor(now / 2000) % 2) ? 1 : 0;
+        drawEye(leftCtx, leftId, variant, blink, breathY);
+        drawEye(rightCtx, rightId, variant, blink, breathY);
+      }
 
       /* Replies from 0xFFE2 */
       function onAckNotify(event) {
         const text = new TextDecoder().decode(event.target.value).trim();
         lastReply.textContent = text;
 
-        /* Device reports its current face, e.g. STATE FACE:LOVE EXPR:0 */
-        const f = text.match(/STATE\s+FACE:([A-Z]+)\s+EXPR:(\d+)/);
-        if (f) {
-          currentFace = f[1];
+        /* New format: STATE LEFT:<NAME> RIGHT:<NAME> EXPR:<n> */
+        const eyes = text.match(/STATE\s+LEFT:([A-Z]+)\s+RIGHT:([A-Z]+)\s+EXPR:(\d+)/);
+        if (eyes) {
+          leftId = eyes[1];
+          rightId = eyes[2];
+          variant = parseInt(eyes[3], 10) % 3;
           updateAccent();
         }
 
-        /* Device reports its current volume, e.g. STATE VOL:70 */
-        const v = text.match(/STATE\b.*\bVOL:(\d+)/);
-        if (v) {
-          setVolumeUi(parseInt(v[1], 10));
+        /* Older format: STATE FACE:<NAME> EXPR:<n> (sets both eyes) */
+        const face = text.match(/STATE\s+FACE:([A-Z]+)\s+EXPR:(\d+)/);
+        if (face) {
+          leftId = face[1];
+          rightId = face[1];
+          variant = parseInt(face[2], 10) % 3;
+          updateAccent();
         }
 
-        /* Reply to a volume command, e.g. OK VOL:70 */
-        const ok = text.match(/^OK\s+VOL:(\d+)/);
-        if (ok) {
-          setVolumeUi(parseInt(ok[1], 10));
-        }
+        const vol = text.match(/STATE\b.*\bVOL:(\d+)/) || text.match(/^OK\s+VOL:(\d+)/);
+        if (vol) setVolumeUi(parseInt(vol[1], 10));
 
-        /* Device reports tap beep state, e.g. STATE BEEP:ON */
-        const mb = text.match(/STATE\b.*\bBEEP:(ON|OFF)/);
-        if (mb) {
-          beepToggle.checked = (mb[1] === "ON");
-        }
+        const beep = text.match(/STATE\b.*\bBEEP:(ON|OFF)/);
+        if (beep) beepToggle.checked = (beep[1] === "ON");
 
         if (pendingAck && (text.startsWith("OK") || text.startsWith("ERR"))) {
           const resolver = pendingAck;
@@ -578,9 +714,7 @@
 
       async function ensureConnected() {
         if (isConnected && writeChar) return;
-        if (!navigator.bluetooth) {
-          throw new Error("Use Chrome over HTTPS (Web Bluetooth)");
-        }
+        if (!navigator.bluetooth) throw new Error("Use Chrome over HTTPS (Web Bluetooth)");
         if (!bleDevice) {
           setLog("Choose ESP32S3-Clock...");
           bleDevice = await navigator.bluetooth.requestDevice({
@@ -595,12 +729,10 @@
             setLog("Disconnected");
           });
         }
-
         setLog("Connecting...");
         const server = await bleDevice.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         writeChar = await service.getCharacteristic(WRITE_UUID);
-
         try {
           ackChar = await service.getCharacteristic(ACK_UUID);
           await ackChar.startNotifications();
@@ -609,19 +741,15 @@
         } catch (e) {
           ackChar = null;
         }
-
         isConnected = true;
         updateBleUi();
         setLog(ackChar ? "Connected" : "Connected (firmware has no reply channel)");
       }
 
-      /* Send a command; wait for OK or ERR when the device has a reply channel */
       function sendAndWaitAck(cmd, timeoutMs) {
         const bytes = new TextEncoder().encode(cmd);
         if (!ackChar) {
-          return writeChar.writeValueWithResponse(bytes).then(function () {
-            return "OK (no ack)";
-          });
+          return writeChar.writeValueWithResponse(bytes).then(function () { return "OK (no ack)"; });
         }
         return new Promise(function (resolve, reject) {
           const timer = setTimeout(function () {
@@ -630,13 +758,11 @@
               reject(new Error("No reply: " + cmd));
             }
           }, timeoutMs || 4000);
-
           pendingAck = function (line) {
             clearTimeout(timer);
             if (line.startsWith("OK")) resolve(line);
             else reject(new Error(line));
           };
-
           writeChar.writeValueWithResponse(bytes).catch(function (err) {
             clearTimeout(timer);
             pendingAck = null;
@@ -646,6 +772,10 @@
       }
 
       async function runCommand(cmd) {
+        if (!isConnected) {
+          setLog("Not connected. Tap Connect BLE first.");
+          return;
+        }
         try {
           setLog("Sending: " + cmd);
           await sendAndWaitAck(cmd);
@@ -663,16 +793,6 @@
         connectBtn.disabled = true;
         try {
           await ensureConnected();
-          try {
-            const d = new Date();
-            const pad = (n, w) => String(n).padStart(w || 2, "0");
-            const payload = "TIME:" + pad(d.getFullYear(), 4) + "-" + pad(d.getMonth() + 1) + "-" +
-              pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-            await sendAndWaitAck(payload);
-            setLog("Time synced on connect");
-          } catch (syncErr) {
-            setLog("Time sync error: " + syncErr.message);
-          }
         } catch (err) {
           setLog(err.name === "NotFoundError" ? "Cancelled" : err.message);
         } finally {
@@ -681,31 +801,14 @@
       });
 
       exprBtn.addEventListener("click", async function () {
-        if (!isConnected) {
-          setLog("Not connected. Tap Connect BLE first.");
-          return;
-        }
+        variant = (variant + 1) % 3;
         await runCommand("EXPR:NEXT");
       });
 
-      volUpBtn.addEventListener("click", async function () {
-        if (!isConnected) return;
-        await runCommand("VOL:UP");
-      });
-
-      volDownBtn.addEventListener("click", async function () {
-        if (!isConnected) return;
-        await runCommand("VOL:DOWN");
-      });
-
-      volSlider.addEventListener("input", function () {
-        volValue.textContent = volSlider.value + "%";
-      });
-
-      volSlider.addEventListener("change", async function () {
-        if (!isConnected) return;
-        await runCommand("VOL:SET:" + volSlider.value);
-      });
+      volUpBtn.addEventListener("click", function () { runCommand("VOL:UP"); });
+      volDownBtn.addEventListener("click", function () { runCommand("VOL:DOWN"); });
+      volSlider.addEventListener("input", function () { volValue.textContent = volSlider.value + "%"; });
+      volSlider.addEventListener("change", function () { runCommand("VOL:SET:" + volSlider.value); });
 
       beepToggle.addEventListener("change", async function () {
         const wantOn = beepToggle.checked;
@@ -714,17 +817,12 @@
           setLog("Not connected. Tap Connect BLE first.");
           return;
         }
-        const cmd = wantOn ? "BEEP:ON" : "BEEP:OFF";
-        beepToggle.disabled = true;
         try {
-          setLog("Sending: " + cmd);
-          await sendAndWaitAck(cmd);
-          setLog("Done: " + cmd);
+          await sendAndWaitAck(wantOn ? "BEEP:ON" : "BEEP:OFF");
+          setLog("Done: " + (wantOn ? "BEEP:ON" : "BEEP:OFF"));
         } catch (err) {
           beepToggle.checked = !wantOn;
           setLog("Error: " + err.message);
-        } finally {
-          beepToggle.disabled = !isConnected;
         }
       });
 
@@ -750,7 +848,8 @@
         try {
           await ensureConnected();
           const cmds = [
-            "FACE:" + currentFace,
+            "EYE:L:" + leftId,
+            "EYE:R:" + rightId,
             "TOUCH:1:" + touch1.value,
             "TOUCH:2:" + touch2.value,
             "TOUCH:3:" + touch3.value,
@@ -767,6 +866,10 @@
           saveBtn.disabled = false;
         }
       });
+
+      /* Animate the preview at 5 fps */
+      setInterval(drawPanels, 200);
+      drawPanels();
     })();
   </script>
 </body>
