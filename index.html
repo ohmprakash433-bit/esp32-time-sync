@@ -434,23 +434,28 @@
 
     <div class="card">
       <div class="card-title">Smart Behaviour</div>
-      <div class="switch-row" style="margin-bottom:8px;"><label for="sbAutoSleep">Auto sleep (30 min idle)</label><input id="sbAutoSleep" type="checkbox" checked disabled></div>
-      <div class="switch-row" style="margin-bottom:8px;"><label for="sbFocus">Focus on Pomodoro</label><input id="sbFocus" type="checkbox" checked disabled></div>
-      <div class="switch-row" style="margin-bottom:8px;"><label for="sbEyecare">Eye-care reminders</label><input id="sbEyecare" type="checkbox" disabled></div>
+      <div class="switch-row" style="margin-bottom:8px;"><label for="sbAutoSleep">Auto sleep (30 min idle)</label><input
+          id="sbAutoSleep" type="checkbox" checked disabled></div>
+      <div class="switch-row" style="margin-bottom:8px;"><label for="sbFocus">Focus on Pomodoro</label><input
+          id="sbFocus" type="checkbox" checked disabled></div>
+      <div class="switch-row" style="margin-bottom:8px;"><label for="sbEyecare">Eye-care reminders</label><input
+          id="sbEyecare" type="checkbox" disabled></div>
       <div class="two-col" style="margin-bottom:8px;">
         <div class="row" style="margin-bottom:0;">
           <label for="sbInterval">Interval (10–120 min)</label>
-          <input id="sbInterval" type="number" min="10" max="120" value="45" disabled style="min-height:42px;padding:6px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#1e293b;color:#f8fafc;">
+          <input id="sbInterval" type="number" min="10" max="120" value="45" disabled
+            style="min-height:42px;padding:6px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#1e293b;color:#f8fafc;">
         </div>
         <div class="row" style="margin-bottom:0;">
           <label for="sbClockLayout">Clock layout</label>
           <select id="sbClockLayout" disabled>
-            <option value="DATE" selected>Date and time</option>
-            <option value="SPLIT">Split (time &amp; sec)</option>
+            <option value="TIME" selected>Time (12h &amp; sec)</option>
+            <option value="DATE">Date and time</option>
           </select>
         </div>
       </div>
-      <div class="switch-row" style="margin-bottom:10px;"><label for="sbSound">Eye-care chime sound</label><input id="sbSound" type="checkbox" checked disabled></div>
+      <div class="switch-row" style="margin-bottom:10px;"><label for="sbSound">Eye-care chime sound</label><input
+          id="sbSound" type="checkbox" checked disabled></div>
       <button id="sbSyncNowBtn" type="button" style="width:100%;" disabled>Sync time now</button>
     </div>
 
@@ -578,7 +583,7 @@
       let variant = 0;
       let currentVolume = 60;
       let currentVoice = 1;
-      let clockLayout = "DATE";
+      let clockLayout = "TIME";
       let isConnected = false;
       let bleDevice = null;
       let writeChar = null;
@@ -885,7 +890,11 @@
 
         if (p.style === "CLOCK") {
           const d = new Date();
-          const hh = String(d.getHours()).padStart(2, "0");
+          const h24 = d.getHours();
+          const h12 = (h24 % 12) || 12;
+          const ampm = h24 >= 12 ? "PM" : "AM";
+          const hh = String(h24).padStart(2, "0");
+          const hh12 = String(h12).padStart(2, "0");
           const mm = String(d.getMinutes()).padStart(2, "0");
           const ss = String(d.getSeconds()).padStart(2, "0");
           const dd = String(d.getDate()).padStart(2, "0");
@@ -893,15 +902,15 @@
           const sep = (d.getSeconds() % 2 === 0) ? ":" : " ";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          if (clockLayout === "SPLIT") {
+          if (clockLayout === "TIME") {
             if (panelIdx === 0) {
               ctx.font = "bold 26px monospace";
-              ctx.fillText(hh + sep + mm, 58, 32);
+              ctx.fillText(hh12 + sep + mm, 64, 32);
             } else {
+              ctx.font = "bold 14px monospace";
+              ctx.fillText(ampm, 64, 16);
               ctx.font = "bold 28px monospace";
-              ctx.fillText(ss, 72, 26);
-              ctx.font = "bold 11px monospace";
-              ctx.fillText("sec", 72, 48);
+              ctx.fillText(ss, 64, 40);
             }
           } else {
             if (panelIdx === 0) {
@@ -1333,14 +1342,14 @@
           }
         }
 
-        const sbM = text.match(/STATE\s+AUTOSLEEP=(\d)\s+FOCUS=(\d)\s+EYECARE=(\d)\s+INTERVAL=(\d+)\s+SOUND=(\d)\s+CLOCK=(SPLIT|DATE)/);
+        const sbM = text.match(/STATE\s+AUTOSLEEP=(\d)\s+FOCUS=(\d)\s+EYECARE=(\d)\s+INTERVAL=(\d+)\s+SOUND=(\d)\s+CLOCK=(TIME|SPLIT|DATE)/);
         if (sbM) {
           sbAutoSleep.checked = sbM[1] === "1";
           sbFocus.checked = sbM[2] === "1";
           sbEyecare.checked = sbM[3] === "1";
           sbInterval.value = sbM[4];
           sbSound.checked = sbM[5] === "1";
-          clockLayout = sbM[6];
+          clockLayout = (sbM[6] === "SPLIT") ? "TIME" : sbM[6];
           sbClockLayout.value = clockLayout;
         }
 
