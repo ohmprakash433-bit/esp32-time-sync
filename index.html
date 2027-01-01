@@ -433,6 +433,28 @@
     </div>
 
     <div class="card">
+      <div class="card-title">Smart Behaviour</div>
+      <div class="switch-row" style="margin-bottom:8px;"><label for="sbAutoSleep">Auto sleep (30 min idle)</label><input id="sbAutoSleep" type="checkbox" checked disabled></div>
+      <div class="switch-row" style="margin-bottom:8px;"><label for="sbFocus">Focus on Pomodoro</label><input id="sbFocus" type="checkbox" checked disabled></div>
+      <div class="switch-row" style="margin-bottom:8px;"><label for="sbEyecare">Eye-care reminders</label><input id="sbEyecare" type="checkbox" disabled></div>
+      <div class="two-col" style="margin-bottom:8px;">
+        <div class="row" style="margin-bottom:0;">
+          <label for="sbInterval">Interval (10–120 min)</label>
+          <input id="sbInterval" type="number" min="10" max="120" value="45" disabled style="min-height:42px;padding:6px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#1e293b;color:#f8fafc;">
+        </div>
+        <div class="row" style="margin-bottom:0;">
+          <label for="sbClockLayout">Clock layout</label>
+          <select id="sbClockLayout" disabled>
+            <option value="DATE" selected>Date and time</option>
+            <option value="SPLIT">Split (time &amp; sec)</option>
+          </select>
+        </div>
+      </div>
+      <div class="switch-row" style="margin-bottom:10px;"><label for="sbSound">Eye-care chime sound</label><input id="sbSound" type="checkbox" checked disabled></div>
+      <button id="sbSyncNowBtn" type="button" style="width:100%;" disabled>Sync time now</button>
+    </div>
+
+    <div class="card">
       <div class="card-title">Touch Actions</div>
       <div class="row"><label for="touch1">Single Tap</label><select id="touch1"></select></div>
       <div class="row"><label for="touch2">Double Tap</label><select id="touch2"></select></div>
@@ -535,6 +557,13 @@
       const speakToggle = document.getElementById("speakToggle");
       const voiceGrid = document.getElementById("voiceGrid");
       const testVoiceBtn = document.getElementById("testVoiceBtn");
+      const sbAutoSleep = document.getElementById("sbAutoSleep");
+      const sbFocus = document.getElementById("sbFocus");
+      const sbEyecare = document.getElementById("sbEyecare");
+      const sbInterval = document.getElementById("sbInterval");
+      const sbSound = document.getElementById("sbSound");
+      const sbClockLayout = document.getElementById("sbClockLayout");
+      const sbSyncNowBtn = document.getElementById("sbSyncNowBtn");
       const touch1 = document.getElementById("touch1");
       const touch2 = document.getElementById("touch2");
       const touch3 = document.getElementById("touch3");
@@ -549,6 +578,7 @@
       let variant = 0;
       let currentVolume = 60;
       let currentVoice = 1;
+      let clockLayout = "DATE";
       let isConnected = false;
       let bleDevice = null;
       let writeChar = null;
@@ -602,6 +632,13 @@
         connectBtn.textContent = isConnected ? "Disconnect" : "Connect BLE";
         beepToggle.disabled = !isConnected;
         speakToggle.disabled = !isConnected;
+        sbAutoSleep.disabled = !isConnected;
+        sbFocus.disabled = !isConnected;
+        sbEyecare.disabled = !isConnected;
+        sbInterval.disabled = !isConnected;
+        sbSound.disabled = !isConnected;
+        sbClockLayout.disabled = !isConnected;
+        sbSyncNowBtn.disabled = !isConnected;
         volUpBtn.disabled = !isConnected;
         volDownBtn.disabled = !isConnected;
         volSlider.disabled = !isConnected;
@@ -850,11 +887,31 @@
           const d = new Date();
           const hh = String(d.getHours()).padStart(2, "0");
           const mm = String(d.getMinutes()).padStart(2, "0");
+          const ss = String(d.getSeconds()).padStart(2, "0");
+          const dd = String(d.getDate()).padStart(2, "0");
+          const mo = String(d.getMonth() + 1).padStart(2, "0");
           const sep = (d.getSeconds() % 2 === 0) ? ":" : " ";
-          ctx.font = "bold 26px monospace";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(hh + sep + mm, 64, 32);
+          if (clockLayout === "SPLIT") {
+            if (panelIdx === 0) {
+              ctx.font = "bold 26px monospace";
+              ctx.fillText(hh + sep + mm, 58, 32);
+            } else {
+              ctx.font = "bold 28px monospace";
+              ctx.fillText(ss, 72, 26);
+              ctx.font = "bold 11px monospace";
+              ctx.fillText("sec", 72, 48);
+            }
+          } else {
+            if (panelIdx === 0) {
+              ctx.font = "bold 26px monospace";
+              ctx.fillText(dd + "/" + mo, 64, 32);
+            } else {
+              ctx.font = "bold 20px monospace";
+              ctx.fillText(hh + ":" + mm + ":" + ss, 64, 32);
+            }
+          }
           return;
         }
 
@@ -1276,6 +1333,21 @@
           }
         }
 
+        const sbM = text.match(/STATE\s+AUTOSLEEP=(\d)\s+FOCUS=(\d)\s+EYECARE=(\d)\s+INTERVAL=(\d+)\s+SOUND=(\d)\s+CLOCK=(SPLIT|DATE)/);
+        if (sbM) {
+          sbAutoSleep.checked = sbM[1] === "1";
+          sbFocus.checked = sbM[2] === "1";
+          sbEyecare.checked = sbM[3] === "1";
+          sbInterval.value = sbM[4];
+          sbSound.checked = sbM[5] === "1";
+          clockLayout = sbM[6];
+          sbClockLayout.value = clockLayout;
+        }
+
+        if (text === "REQ:TIME") {
+          sendLocalTime();
+        }
+
         if (pendingAck && (text.startsWith("OK") || text.startsWith("ERR"))) {
           const resolver = pendingAck;
           pendingAck = null;
@@ -1428,16 +1500,53 @@
         runCommand("PLAY:PLAYING");
       });
 
+      async function sendLocalTime() {
+        const d = new Date();
+        const pad = (n, w) => String(n).padStart(w || 2, "0");
+        const payload = "TIME:" + pad(d.getFullYear(), 4) + "-" + pad(d.getMonth() + 1) + "-" +
+          pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+        await sendAndWaitAck(payload);
+        setLog("Time synced");
+      }
+
+      sbAutoSleep.addEventListener("change", function () {
+        runCommand("AUTOSLEEP:" + (sbAutoSleep.checked ? "ON" : "OFF"));
+      });
+      sbFocus.addEventListener("change", function () {
+        runCommand("FOCUS:" + (sbFocus.checked ? "ON" : "OFF"));
+      });
+      sbEyecare.addEventListener("change", function () {
+        runCommand("EYECARE:" + (sbEyecare.checked ? "ON" : "OFF"));
+      });
+      sbSound.addEventListener("change", function () {
+        runCommand("EYECARE:SOUND:" + (sbSound.checked ? "ON" : "OFF"));
+      });
+      sbInterval.addEventListener("change", function () {
+        const v = clamp(parseInt(sbInterval.value || "45", 10), 10, 120);
+        sbInterval.value = v;
+        runCommand("EYECARE:INTERVAL:" + v);
+      });
+      sbClockLayout.addEventListener("change", function () {
+        clockLayout = sbClockLayout.value;
+        runCommand("CLOCK:" + clockLayout);
+      });
+      sbSyncNowBtn.addEventListener("click", async function () {
+        sbSyncNowBtn.disabled = true;
+        try {
+          await ensureConnected();
+          await sendLocalTime();
+        } catch (err) {
+          setLog("Error: " + err.message);
+        } finally {
+          sbSyncNowBtn.disabled = !isConnected;
+        }
+      });
+
       syncBtn.addEventListener("click", async function () {
         syncBtn.disabled = true;
         try {
           await ensureConnected();
-          const d = new Date();
-          const pad = (n, w) => String(n).padStart(w || 2, "0");
-          const payload = "TIME:" + pad(d.getFullYear(), 4) + "-" + pad(d.getMonth() + 1) + "-" +
-            pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-          await sendAndWaitAck(payload);
-          setLog("Time synced");
+          await sendLocalTime();
         } catch (err) {
           setLog("Error: " + err.message);
         } finally {
